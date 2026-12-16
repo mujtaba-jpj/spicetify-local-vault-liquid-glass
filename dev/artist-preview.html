@@ -23,21 +23,54 @@
       --spice-button-active: #e0203e;
       --spice-on-accent: #ffffff;
     }
+    html[data-am-mode="dark"] {
+      --spice-text: #f5f5f7;
+      --spice-rgb-text: 245, 245, 247;
+      --spice-subtext: #a1a1a6;
+      --spice-rgb-subtext: 161, 161, 166;
+      --spice-main: #0f0f12;
+      --spice-rgb-main: 15, 15, 18;
+      --spice-main-elevated: #1c1c20;
+      --spice-highlight: #2c2c32;
+      --spice-sidebar: #141418;
+      --spice-player: #18181c;
+      --spice-rgb-player: 24, 24, 28;
+      --spice-card: #1c1c20;
+      --spice-rgb-card: 28, 28, 32;
+    }
     html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; background: var(--spice-main); color: var(--spice-text); }
     .Root { height: 100vh; width: 100vw; }
+    /* Mirrors Spotify 1.3.13's exact 4-row root grid template (top-banner is row 1!) */
     .Root > div:first-child {
       display: grid; height: 100vh; width: 100vw;
-      grid-template-columns: 220px 1fr;
-      grid-template-rows: 64px 1fr [now-playing-bar-start] auto [now-playing-bar-end];
-      grid-template-areas: "global-nav global-nav" "left-sidebar main-view" "now-playing-bar now-playing-bar";
+      grid-template:
+        "top-banner top-banner top-banner"
+        "global-nav global-nav global-nav"
+        "left-sidebar main-view right-sidebar" 1fr
+        "now-playing-bar now-playing-bar now-playing-bar" / 220px 1fr 240px;
     }
-    #global-nav-bar { grid-area: global-nav; position: relative; display: flex; align-items: center; justify-content: space-between; }
-    #Desktop_LeftSidebar_Id { grid-area: left-sidebar; padding: 12px 10px 110px; }
+    #global-nav-bar { grid-area: top-banner / 1 / global-nav / -1; position: relative; display: flex; align-items: center; justify-content: space-between; }
+    #Desktop_LeftSidebar_Id { grid-area: left-sidebar; padding: 12px 10px 110px; box-sizing: border-box; }
     #Desktop_LeftSidebar_Id + div { grid-area: now-playing-bar; align-self: end; }
     #main-view { grid-area: main-view; overflow: hidden; position: relative; }
+    #main-view + div { grid-area: right-sidebar; position: relative; isolation: isolate; display: flex; }
+    .Root__right-sidebar-peek { width: 100%; height: 100%; background-color: var(--spice-main); display: flex; }
+    #Desktop_PanelContainer_Id { width: 100%; height: 100%; position: relative; isolation: isolate; box-sizing: border-box; background-color: var(--spice-main); }
+    #Desktop_PanelContainer_Id::before { content: ""; position: absolute; inset: 0; z-index: -1; background-color: var(--spice-main); }
+    .hMmF6IL0WDN29KL01IzB { background-color: var(--background-base, var(--spice-main)); height: 100%; display: flex; flex-direction: column; padding: 0 14px 14px; box-sizing: border-box; }
+    .FrzNGNchJMrcjyiyhO1S { background-color: #ffffff; padding: 14px 0 10px; box-shadow: 0 6px 10px #0009; }
+    .mock-npv-card { padding: 12px; border-radius: 12px; background-color: var(--background-elevated-base, #fff); font-size: 12px; margin-bottom: 10px; }
     .main-view-container, .main-view-container__scroll-node, .main-view-container__scroll-node > [data-overlayscrollbars-viewport] { height: 100%; overflow-y: auto; box-sizing: border-box; position: relative; }
-    .before-scroll-node { position: absolute; top: 0; left: 0; right: 0; height: 390px; pointer-events: none; z-index: 0; }
-    .before-scroll-node > div { width: 100%; height: 100%; position: relative; background-size: cover; background-position: center 22%; }
+    .main-topBar-container { position: absolute; left: 0; right: 0; height: 64px; display: flex; align-items: center; padding: 0 24px; pointer-events: none; }
+    .main-topBar-container.main-topBar-withBackgroundBlur::before { content: ""; position: absolute; inset: 0 8px; }
+    .main-topBar-content { display: flex; align-items: center; gap: 12px; opacity: var(--am-tb, 0); transition: opacity 0.16s ease; }
+    .before-scroll-node { position: absolute; top: 0; left: 0; right: 0; height: 0; pointer-events: none; z-index: 0; }
+    .before-scroll-node > div { width: 100%; height: 390px; position: absolute; top: 0; left: 0; background-size: cover; background-position: center 22%; }
+    .mock-search-wrap { position: relative; display: flex; align-items: center; }
+    .mock-search-actions { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; }
+    .mock-clear-btn { display: none; padding-inline: 10px; border: 0; background: transparent; cursor: pointer; }
+    .mock-browse-divider-wrap { border-inline-start: 1px solid rgba(128,128,128,0.45); padding-inline: 12px 4px; display: inline-flex; align-items: center; }
+    .mock-browse-btn { height: 24px; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
     .mock-icon-btn { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; cursor: pointer; }
     .mock-npb-inner { display: grid; grid-template-columns: 1fr 1.4fr 1fr; align-items: center; gap: 16px; }
     .mock-bar-track { width: 100%; max-width: 380px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.26); overflow: hidden; }
@@ -51,10 +84,24 @@
       <div id="global-nav-bar">
         <div style="display:flex;gap:8px;align-items:center;">
           <div><div class="main-globalNav-historyButtons am-history" style="display:flex;"><button class="mock-icon-btn">‹</button><button class="mock-icon-btn">›</button></div></div>
+          <div class="custom-navlinks-scrollable_container" style="display:flex;gap:8px;align-items:center;">
+            <div class="spicetify-sc-scroller"><div class="spicetify-sc-contentArea" style="display:flex;gap:8px;align-items:center;">
+              <button class="custom-navlink mock-icon-btn" aria-label="Local Vault"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 3v11"/><path d="m8 10 4 4 4-4"/><path d="M4 15.5A3.5 3.5 0 0 0 7.5 19h9a3.5 3.5 0 0 0 3.5-3.5"/></svg></button>
+              <button class="custom-navlink mock-icon-btn" aria-label="Marketplace">🛒</button>
+            </div></div>
+          </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
           <button class="main-globalNav-navLink mock-icon-btn">⌂</button>
-          <form role="search"><input style="width:320px;height:38px;padding:0 16px;outline:none;font-size:13px;" placeholder="What do you want to play?" /></form>
+          <form role="search" class="mock-search-wrap" onsubmit="window.__formSubmitted=(window.__formSubmitted||0)+1;return false;">
+            <input style="width:360px;height:38px;padding:0 56px 0 16px;outline:none;font-size:13px;box-sizing:border-box;" placeholder="What do you want to play?" />
+            <div class="mock-search-actions">
+              <button type="button" aria-label="Clear search field" class="mock-clear-btn">×</button>
+              <div class="mock-browse-divider-wrap">
+                <button type="button" aria-label="Browse" class="mock-browse-btn"><span class="mock-icon-span">🗂</span></button>
+              </div>
+            </div>
+          </form>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
           <div class="am-actions" style="display:flex;"><button class="mock-icon-btn">🔔</button><button class="mock-icon-btn">👥</button></div>
@@ -84,6 +131,13 @@
       </div>
 
       <div id="main-view">
+        <header class="main-topBar-container main-topBar-withBackgroundBlur">
+          <div class="main-topBar-background" style="opacity:0;"></div>
+          <div class="main-topBar-content">
+            <button data-testid="play-button" style="width:40px;height:40px;border-radius:50%;border:0;font-size:15px;">▶</button>
+            <span style="font-size:20px;font-weight:700;color:var(--spice-text);">Tame Impala</span>
+          </div>
+        </header>
         <div class="main-view-container">
           <div class="main-view-container__scroll-node">
             <div data-overlayscrollbars-viewport>
@@ -117,12 +171,23 @@
                           <div><div style="font-weight:600;font-size:14px;">Clementine</div><div style="font-size:12px;opacity:0.7;">Elliott Smith</div></div>
                           <span style="opacity:0.7;font-size:13px;">41,311,397</span><span style="opacity:0.7;font-size:13px;">2:46</span>
                         </div>
+                        <div style="display:grid;grid-template-columns:28px 44px 1fr 120px 56px;align-items:center;gap:12px;padding:8px 10px;">
+                          <span style="opacity:0.7;">3</span><div style="width:40px;height:40px;border-radius:8px;background:#6d4a8c;"></div>
+                          <div><div style="font-weight:600;font-size:14px;">Angeles</div><div style="font-size:12px;opacity:0.7;">Elliott Smith</div></div>
+                          <span style="opacity:0.7;font-size:13px;">118,220,104</span><span style="opacity:0.7;font-size:13px;">2:56</span>
+                        </div>
+                        <div style="display:grid;grid-template-columns:28px 44px 1fr 120px 56px;align-items:center;gap:12px;padding:8px 10px;">
+                          <span style="opacity:0.7;">4</span><div style="width:40px;height:40px;border-radius:8px;background:#4a8c6d;"></div>
+                          <div><div style="font-weight:600;font-size:14px;">Say Yes</div><div style="font-size:12px;opacity:0.7;">Elliott Smith</div></div>
+                          <span style="opacity:0.7;font-size:13px;">192,410,992</span><span style="opacity:0.7;font-size:13px;">2:19</span>
+                        </div>
                       </div>
                       <h2 style="margin:0 0 14px;font-size:22px;">About</h2>
                       <button data-testid="artist-about-card" style="width:520px;height:220px;border:0;padding:24px;text-align:left;display:flex;flex-direction:column;justify-content:flex-end;background-image:linear-gradient(rgba(0,0,0,0.1),rgba(0,0,0,0.68)),linear-gradient(135deg,#2d3436,#1e272e);color:#111;">
                         <div style="font-weight:700;font-size:15px;margin-bottom:6px;">2,748,386 monthly listeners</div>
                         <div style="font-size:13px;line-height:1.45;">An acclaimed singer-songwriter with a distinctively melancholic sound, Elliott Smith was a member of the thriving music scene of Portland, Oregon…</div>
                       </button>
+                      <div style="height:420px;"></div>
                     </div></div></div></div>
                   </section>
                 </main>
@@ -131,15 +196,65 @@
           </div>
         </div>
       </div>
+      <div>
+        <div class="Root__right-sidebar-peek">
+          <div class="Root__right-sidebar-overlayWrapper" style="width:100%;position:unset;transform:none;">
+            <div class="Root__right-sidebar-peekContent" style="width:100%;position:unset;transform:none;">
+              <aside id="Desktop_PanelContainer_Id">
+                <div class="hMmF6IL0WDN29KL01IzB" data-npv-root="true">
+                  <div class="FrzNGNchJMrcjyiyhO1S" style="font-size:13px;font-weight:700;">24 Songs</div>
+                  <div data-overlayscrollbars-viewport style="overflow-y:auto;flex:1;">
+                    <div style="width:100%;aspect-ratio:1;border-radius:12px;background:#6b7d75;margin-bottom:12px;"></div>
+                    <div style="font-size:15px;font-weight:700;">24 Songs</div>
+                    <div style="font-size:12px;color:var(--spice-subtext);margin-bottom:14px;">void, ech0</div>
+                    <div class="mock-npv-card"><strong>About the artist</strong><div style="color:var(--spice-subtext);margin-top:4px;">void · 2.6M monthly listeners</div></div>
+                    <div class="mock-npv-card" style="background:var(--am-raised);color:var(--spice-subtext);">Lyrics preview</div>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
   <script>
+    const listeners = [];
+    const historyMock = {
+      location: { pathname: "/artist/elliott" },
+      listen(fn) { listeners.push(fn); return () => {}; },
+      push(pathname) {
+        this.location = { pathname };
+        window.__pushedPaths = (window.__pushedPaths || []).concat(pathname);
+        listeners.forEach((fn) => fn(this.location));
+      },
+    };
     window.Spicetify = {
       Player: { data: { item: { metadata: { image_xlarge_url: "" } } }, addEventListener() {} },
-      Platform: { History: { location: { pathname: "/artist/elliott" }, listen() {} } },
+      Platform: { History: historyMock },
+      Tippy(target, opts) {
+        let root = null;
+        const show = () => {
+          if (root || !opts.render) return;
+          root = document.createElement("div");
+          root.setAttribute("data-tippy-root", "");
+          const r = target.getBoundingClientRect();
+          const offY = (opts.offset && opts.offset[1]) || 8;
+          root.style.cssText = `position:fixed;z-index:99999;left:${r.left + r.width / 2}px;top:${r.bottom + offY}px;transform:translateX(-50%);pointer-events:none;`;
+          const { popper } = opts.render({ props: opts });
+          root.appendChild(popper);
+          document.body.appendChild(root);
+        };
+        const hide = () => { root?.remove(); root = null; };
+        target.addEventListener("mouseenter", show);
+        target.addEventListener("mouseleave", hide);
+        return { show, hide, setContent() {} };
+      },
+      showNotification() {},
     };
   </script>
   <script src="/themes/AppleMusicLiquidGlassPro/theme.js"></script>
+  <script src="/spicetify-extensions/local-vault-quickdrop.js"></script>
 </body>
 </html>

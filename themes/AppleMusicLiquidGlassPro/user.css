@@ -164,18 +164,9 @@ body,
   background-color: var(--spice-main);
 }
 
-html[data-am-aura="on"].am-has-cover .Root > div:first-child::before {
-  content: "";
-  position: fixed;
-  inset: -12%;
-  z-index: -1;
-  pointer-events: none;
-  background: var(--am-cover) center / cover no-repeat;
-  filter: blur(100px) saturate(1.85);
-  opacity: var(--am-aura-opacity);
-  transform: translate3d(0, 0, 0) scale(1.12);
-  transition: opacity 0.6s var(--am-ease), background-image 0.8s var(--am-ease);
-}
+/* Playing song NEVER tints regular pages or the Left Sidebar —
+   regular pages stay 100% clean neutral default. Only immersive Artist pages
+   (html.am-artist-immersive) and Lyrics (html.am-lyrics) render a blurred backdrop. */
 
 /* ==========================================================================
    3. Global Top Navigation Bar (Floating Liquid Glass Capsules)
@@ -188,22 +179,19 @@ html[data-am-aura="on"].am-has-cover .Root > div:first-child::before {
   padding: 0 16px;
   margin: 0;
   height: var(--am-nav-height);
-  border-bottom: 1px solid transparent;
+  border-bottom: 0;
 }
 
+/* Unified frosted glass surface matching #Desktop_LeftSidebar_Id seamlessly across all pages & scroll states */
 #global-nav-bar::after {
   content: "";
   position: absolute;
-  inset: 0 0 -1px;
+  inset: 0;
   z-index: -1;
-  background: linear-gradient(
-    to bottom,
-    rgba(var(--spice-rgb-main), 0.78) 0%,
-    rgba(var(--spice-rgb-main), 0.52) 100%
-  );
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
-  backdrop-filter: blur(22px) saturate(175%);
-  border-bottom: 1px solid var(--am-separator);
+  background: var(--am-glass-sidebar);
+  -webkit-backdrop-filter: var(--am-blur-sidebar);
+  backdrop-filter: var(--am-blur-sidebar);
+  border-bottom: 0;
   pointer-events: none;
 }
 
@@ -211,11 +199,25 @@ html[data-am-aura="on"].am-has-cover .Root > div:first-child::before {
   z-index: 8;
 }
 
+/* Start main view cleanly beneath global-nav (Spotify 1.3.13's root grid has 4 rows:
+   top-banner / global-nav / left-sidebar main-view right-sidebar / now-playing-bar,
+   so always use the named line global-nav-end instead of hardcoded row 2!). */
 #main-view {
+  grid-row-start: global-nav-end !important;
+  border-top: 1px solid var(--am-separator);
+}
+
+.am-lyrics #main-view {
   grid-row-start: 1 !important;
+  border-top: 0;
 }
 
 #main-view .main-topBar-container {
+  top: 0;
+  z-index: 4 !important;
+}
+
+.am-lyrics #main-view .main-topBar-container {
   top: var(--am-nav-height);
 }
 
@@ -225,6 +227,10 @@ html[data-am-aura="on"].am-has-cover .Root > div:first-child::before {
 }
 
 .main-view-container__scroll-node > [data-overlayscrollbars-viewport] {
+  padding-top: 0 !important;
+}
+
+.am-lyrics .main-view-container__scroll-node > [data-overlayscrollbars-viewport] {
   padding-top: var(--am-nav-height) !important;
 }
 
@@ -307,7 +313,9 @@ html[data-am-aura="on"].am-has-cover .Root > div:first-child::before {
 .am-home #global-nav-bar > div > div > button:not([data-testid]),
 #global-nav-bar .main-globalNav-navLinkActive,
 #global-nav-bar .main-globalNav-navLinkActive:hover,
-.am-local-vault #global-nav-bar .custom-navlink[aria-label="Local Vault"] {
+.am-local-vault #global-nav-bar .custom-navlink[aria-label="Local Vault"],
+.am-local-vault #lv-search-browse-btn,
+#lv-search-browse-btn.active {
   color: var(--am-accent) !important;
 }
 
@@ -539,14 +547,73 @@ html[data-am-aura="on"].am-has-cover .Root > div:first-child::before {
   background-color: transparent !important;
 }
 
-#Desktop_PanelContainer_Id {
-  position: relative;
-  z-index: 2;
+/* Right Panel & collapsed right-edge rail match the Left Sidebar & Top Bar globally on every page */
+#main-view + div {
   background: var(--am-glass-sidebar) !important;
   -webkit-backdrop-filter: var(--am-blur-sidebar);
   backdrop-filter: var(--am-blur-sidebar);
-  border-left: 1px solid var(--am-separator);
+  border-left: 1px solid var(--am-separator) !important;
+}
+
+.Root__right-sidebar-peek,
+.Root__right-sidebar-overlayWrapper,
+.Root__right-sidebar-peekContent,
+.L7axY6UmnjtUGsVK5bn0,
+#Desktop_PanelContainer_Id::before,
+#Desktop_PanelContainer_Id [data-npv-root],
+#Desktop_PanelContainer_Id .hMmF6IL0WDN29KL01IzB,
+#Desktop_PanelContainer_Id .Ara2tuSN1o_wZEUcMoxi {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+.Root__right-sidebar-peek,
+.Root__right-sidebar-overlayWrapper,
+.Root__right-sidebar-peekContent,
+.L7axY6UmnjtUGsVK5bn0,
+#Desktop_PanelContainer_Id [data-npv-root],
+#Desktop_PanelContainer_Id .hMmF6IL0WDN29KL01IzB {
   border-radius: 0 !important;
+}
+
+/* Remove Spotify 1.3.13's fake inverted 8px corner mask (box-shadow: 0 0 0 8px var(--spice-sidebar)) */
+#Desktop_PanelContainer_Id [data-npv-root]::after,
+#Desktop_PanelContainer_Id .hMmF6IL0WDN29KL01IzB::after {
+  content: none !important;
+  display: none !important;
+  box-shadow: none !important;
+}
+
+#Desktop_PanelContainer_Id {
+  position: relative;
+  z-index: 2;
+  --background-base: transparent !important;
+  --background-elevated-base: rgba(255, 255, 255, 0.07);
+  background: transparent !important;
+  background-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-left: 0 !important;
+  border-radius: 0 !important;
+}
+
+#Desktop_PanelContainer_Id [data-npv-root],
+#Desktop_PanelContainer_Id > .encore-base-set {
+  --background-base: transparent !important;
+  --background-elevated-base: rgba(255, 255, 255, 0.07);
+}
+
+html[data-am-mode="light"] #Desktop_PanelContainer_Id,
+html[data-am-mode="light"] #Desktop_PanelContainer_Id [data-npv-root],
+html[data-am-mode="light"] #Desktop_PanelContainer_Id > .encore-base-set {
+  --background-elevated-base: rgba(255, 255, 255, 0.56);
+}
+
+/* Prevent double/triple alpha-stacking of translucent --section-background-base inside
+   nested right-panel cards (e.g. About the artist: section -> .I10wSlrPje1FO2_QFo9Z -> .CloIVNKyqaXoULDZgpTi) */
+#Desktop_PanelContainer_Id :is(.vMBnf9gWft4BhCKeJTwr, .nL2a9KOrkvOlg4iyuRDL, .r17ERjd25OTZTkEkVPpg) :is(.I10wSlrPje1FO2_QFo9Z, .CloIVNKyqaXoULDZgpTi, .vMBnf9gWft4BhCKeJTwr, .nL2a9KOrkvOlg4iyuRDL, .r17ERjd25OTZTkEkVPpg),
+#Desktop_PanelContainer_Id .I10wSlrPje1FO2_QFo9Z .CloIVNKyqaXoULDZgpTi {
+  background-color: transparent !important;
 }
 
 .LayoutResizer__resize-bar {
@@ -654,6 +721,32 @@ h1[data-encore-id="text"] {
   font-family: var(--am-font) !important;
   font-weight: 700 !important;
   letter-spacing: -0.025em;
+}
+
+/* Playlist/Album cover shadow: replace Spotify's huge 60px-blur shadow that clips sharply
+   at the bottom edge of .main-entityHeader-container with a crisp, smooth Apple-style shadow */
+html:not(.am-artist-immersive) .main-entityHeader-container:not(.main-entityHeader-withBackgroundImage) {
+  overflow: visible !important;
+  padding-bottom: 32px !important;
+  z-index: 2;
+}
+
+.main-entityHeader-imageContainer {
+  z-index: 2;
+}
+
+.main-entityHeader-shadow,
+.ZQYP06Jt0JvCzAHgMZDw {
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.24),
+    0 2px 6px rgba(0, 0, 0, 0.12) !important;
+}
+
+html[data-am-mode="light"] .main-entityHeader-shadow,
+html[data-am-mode="light"] .ZQYP06Jt0JvCzAHgMZDw {
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.14),
+    0 2px 6px rgba(0, 0, 0, 0.06) !important;
 }
 
 [data-testid="adaptiveEntityTitle"],
@@ -1000,16 +1093,24 @@ input:checked ~ .x-toggle-indicatorWrapper {
   background: none !important;
 }
 
+/* Sticky scrolled entity top bar (e.g. "▶ Kanye West"):
+   Always shows a crisp frosted backdrop once scrolled so it NEVER clashes over track rows! */
 .main-topBar-container::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: 0 !important;
   z-index: -1;
-  background: rgba(var(--spice-rgb-main), 0.84);
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
-  backdrop-filter: blur(22px) saturate(175%);
+  background: rgba(var(--spice-rgb-main), 0.88);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  border-bottom: 1px solid var(--am-separator);
   opacity: var(--am-tb, 0);
   pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+html.am-main-scrolled .main-topBar-container::before {
+  opacity: 1 !important;
 }
 
 .main-topBar-background::after {
@@ -1222,6 +1323,32 @@ input:checked ~ .x-toggle-indicatorWrapper {
   padding: 5px 10px;
 }
 
+#context-menu > .main-contextMenu-tippy,
+.main-contextMenu-tippy {
+  display: inline-block;
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 1.3 !important;
+  white-space: nowrap !important;
+  border-radius: var(--am-radius-s) !important;
+  background-color: var(--am-glass-sheet) !important;
+  background-image: var(--am-sheen) !important;
+  -webkit-backdrop-filter: var(--am-blur-sheet);
+  backdrop-filter: var(--am-blur-sheet);
+  border: 1px solid var(--am-glass-edge-strong);
+  box-shadow: var(--am-rim), var(--am-shadow-ctl) !important;
+  color: var(--spice-text) !important;
+}
+
+[data-tippy-root] > .tippy-box > .tippy-content {
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
 #hover-or-focus-tooltip,
 [data-tippy-root] > div:not([id]),
 .notistack-Snackbar [role="alert"] > div {
@@ -1255,8 +1382,12 @@ input:checked ~ .x-toggle-indicatorWrapper {
 
 .main-view-container__scroll-node > .os-scrollbar-vertical {
   --os-handle-min-size: 64px;
-  top: calc(var(--am-nav-height) + 6px) !important;
+  top: 6px !important;
   bottom: 100px !important;
+}
+
+.am-lyrics .main-view-container__scroll-node > .os-scrollbar-vertical {
+  top: calc(var(--am-nav-height) + 6px) !important;
 }
 
 ::-webkit-scrollbar {
@@ -1317,7 +1448,32 @@ section[data-testid$="-page"] > div[style*="--background-base"] {
   background-image: none !important;
 }
 
-/* Sticky Home/Search filter-chips bar: clean frosted backdrop matching page (no olive bar & no clashing scrolled artwork!) */
+/* Kill Spotify 1.3.13's scroll-faded Home chips slate/blue tint layer (+ its #0009 ::after)
+   and the 256px absolute Home header wash layers on frame 0 before JS sweeps run */
+.DaFzhRDyNpM9dr4DBTM9,
+.DaFzhRDyNpM9dr4DBTM9::before,
+.DaFzhRDyNpM9dr4DBTM9::after,
+.am-home .h1AjDPMDbQn9UTUl6owY,
+.am-home .FBhDTxAzWggCUgjJluMU,
+.w2WpffC3sNc7GAWa4JVW > div[style*="--background-base"],
+.w2WpffC3sNc7GAWa4JVW > div[style*="--background-base"]::after,
+.w2WpffC3sNc7GAWa4JVW > div[style*="opacity"],
+.w2WpffC3sNc7GAWa4JVW > div[style*="opacity"]::after,
+.am-chips-sticky > div[style*="--background-base"],
+.am-chips-sticky > div[style*="--background-base"]::after,
+.am-chips-sticky > div[style*="opacity"],
+.am-chips-sticky > div[style*="opacity"]::after,
+.am-chips-sticky > div:empty,
+.am-chips-sticky > div:empty::after {
+  display: none !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  opacity: 0 !important;
+}
+
+/* Sticky Home/Search filter-chips bar: clean frosted backdrop matching page (no slate/olive flash!) */
+.am-home .w2WpffC3sNc7GAWa4JVW,
 .am-chips-sticky,
 .main-home-filterChipsContainer {
   background: rgba(var(--spice-rgb-main), 0.78) !important;
@@ -1377,69 +1533,95 @@ html[data-am-aura].am-artist-immersive.am-has-cover .Root > div:first-child::bef
   transform: translate3d(0, 0, 0) scale(1.15);
 }
 
-/* Unified, FULL-HEIGHT frosted Left Sidebar: runs cleanly from y=0 behind traffic lights
-   all the way to the bottom — ZERO horizontal seam above "Your Library"! */
+/* Unified frosted glass chrome tokens for immersive Artist pages:
+   Top bar, Left Sidebar, and Right Panel ALL share the exact same tint & optical grading
+   over the single already-blurred (100px) fixed root hero backdrop, starting cleanly on
+   global-nav-end (row 3 in Spotify 1.3.13's 4-row grid). Omit extra backdrop blur() here
+   so Chromium doesn't edge-clamp a 144px blur kernel separately on each panel. */
+html.am-artist-immersive {
+  --am-glass-sidebar: rgba(18, 18, 22, 0.64);
+  --am-blur-sidebar: saturate(150%);
+}
+
+html[data-am-mode="light"].am-artist-immersive {
+  --am-glass-sidebar: rgba(250, 250, 253, 0.72);
+  --am-blur-sidebar: saturate(145%) brightness(1.04);
+}
+
 html.am-artist-immersive #Desktop_LeftSidebar_Id {
-  box-sizing: border-box !important;
-  grid-row-start: 1 !important;
-  padding-top: var(--am-nav-height) !important;
-  background: rgba(18, 18, 22, 0.62) !important;
-  -webkit-backdrop-filter: blur(48px) saturate(150%) !important;
-  backdrop-filter: blur(48px) saturate(150%) !important;
+  grid-row-start: global-nav-end !important;
+  padding-top: 0 !important;
+  background: var(--am-glass-sidebar) !important;
+  -webkit-backdrop-filter: var(--am-blur-sidebar) !important;
+  backdrop-filter: var(--am-blur-sidebar) !important;
   border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
 
 html[data-am-mode="light"].am-artist-immersive #Desktop_LeftSidebar_Id {
-  background: rgba(250, 250, 253, 0.72) !important;
-  -webkit-backdrop-filter: blur(48px) saturate(145%) brightness(1.04) !important;
-  backdrop-filter: blur(48px) saturate(145%) brightness(1.04) !important;
   border-right: 1px solid rgba(0, 0, 0, 0.08) !important;
 }
 
-/* Right Panel wrapper on immersive artist pages:
-   Extend cleanly to grid-row-start: 1 (matching Left Sidebar) WITHOUT touching inner buttons,
-   images, or About-the-artist photo cards (fixes the Pleasantville white-on-white panel glitch!) */
+/* Right Panel & collapsed right-edge rail match the exact same unified glass frame below global-nav */
 html.am-artist-immersive #main-view + div {
-  grid-row-start: 1 !important;
+  grid-row-start: global-nav-end !important;
+  background: var(--am-glass-sidebar) !important;
+  -webkit-backdrop-filter: var(--am-blur-sidebar) !important;
+  backdrop-filter: var(--am-blur-sidebar) !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+html[data-am-mode="light"].am-artist-immersive #main-view + div {
+  border-left: 1px solid rgba(0, 0, 0, 0.08) !important;
+}
+
+/* Keep Spotify 1.3.13's opaque right-sidebar peek wrapper and panel ::before backdrop
+   transparent so the unified frosted artist glass shows through (both collapsed & expanded),
+   without touching inner cards or buttons inside #Desktop_PanelContainer_Id */
+html.am-artist-immersive .Root__right-sidebar-peek,
+html.am-artist-immersive .Root__right-sidebar-overlayWrapper,
+html.am-artist-immersive .Root__right-sidebar-peekContent,
+html.am-artist-immersive #Desktop_PanelContainer_Id::before,
+html.am-artist-immersive #main-view + div > :is(div, aside):not(#Desktop_PanelContainer_Id),
+html.am-artist-immersive #main-view + div > :is(div, aside):not(#Desktop_PanelContainer_Id) > :is(div, aside):not(#Desktop_PanelContainer_Id) {
   background: transparent !important;
+  background-color: transparent !important;
 }
 
 html.am-artist-immersive #Desktop_PanelContainer_Id {
-  box-sizing: border-box !important;
-  grid-row-start: 1 !important;
-  padding-top: var(--am-nav-height) !important;
-  background: rgba(18, 18, 22, 0.64) !important;
-  -webkit-backdrop-filter: blur(48px) saturate(150%) !important;
-  backdrop-filter: blur(48px) saturate(150%) !important;
-  border-left: 1px solid rgba(255, 255, 255, 0.08) !important;
-  color: var(--spice-text);
-  --text-base: var(--spice-text);
-  --text-subdued: var(--spice-subtext);
-}
-
-html[data-am-mode="light"].am-artist-immersive #Desktop_PanelContainer_Id {
-  background: rgba(250, 250, 253, 0.78) !important;
-  -webkit-backdrop-filter: blur(48px) saturate(145%) brightness(1.04) !important;
-  backdrop-filter: blur(48px) saturate(145%) brightness(1.04) !important;
-  border-left: 1px solid rgba(0, 0, 0, 0.08) !important;
-  color: var(--spice-text);
-  --text-base: var(--spice-text);
-  --text-subdued: var(--spice-subtext);
-}
-
-/* Clear the separate top-bar tint slab on immersive artist pages so ONLY the floating
-   Liquid Glass nav pills sit cleanly over the seamless hero backdrop — zero seam! */
-html.am-artist-immersive #global-nav-bar::after {
+  padding-top: 0 !important;
   background: transparent !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
-  border-bottom-color: transparent !important;
+  border-left: 0 !important;
+  color: var(--spice-text);
+  --text-base: var(--spice-text);
+  --text-subdued: var(--spice-subtext);
+}
+
+/* Keep the top bar identical to the Left Sidebar at ALL scroll positions (never shifts to dark!) */
+html.am-artist-immersive #global-nav-bar::after,
+html.am-artist-immersive:not(.am-main-scrolled) #global-nav-bar::after,
+html.am-artist-immersive.am-main-scrolled #global-nav-bar::after {
+  background: var(--am-glass-sidebar) !important;
+  -webkit-backdrop-filter: var(--am-blur-sidebar) !important;
+  backdrop-filter: var(--am-blur-sidebar) !important;
+  border-bottom: 0 !important;
+}
+
+/* Keep the inner sticky "▶ Artist" bar frosted cleanly inside #main-view once scrolled */
+html.am-artist-immersive.am-main-scrolled .main-topBar-container::before {
+  background: rgba(20, 20, 24, 0.72) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+  backdrop-filter: blur(28px) saturate(180%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  opacity: 1 !important;
 }
 
 /* Main View tonal atmospheric stage */
 html.am-artist-immersive #main-view {
   position: relative;
   overflow: hidden;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
   background: transparent !important;
   --spice-main: transparent !important;
   --background-base: transparent !important;
@@ -1461,6 +1643,10 @@ html.am-artist-immersive #main-view {
   --am-glass-ctl-hover: rgba(255, 255, 255, 0.22);
   --am-glass-edge: rgba(255, 255, 255, 0.20);
   color: #ffffff;
+}
+
+html[data-am-mode="light"].am-artist-immersive #main-view {
+  border-top-color: rgba(0, 0, 0, 0.08);
 }
 
 /* Softer, more understated tonal veil over the blurred hero photo */
@@ -1536,12 +1722,16 @@ html.am-artist-immersive #main-view [data-testid="entityTitle"] {
 }
 
 /* Artist Pick "Posted By ..." pill: keep translucent glass with crisp white text (no white-on-white pill!) */
+html.am-artist-immersive .am-glass-pill,
 html.am-artist-immersive #main-view main [style*="background-color: rgb(255, 255, 255)"],
 html.am-artist-immersive .artist-artistPick-comment {
-  background-color: rgba(255, 255, 255, 0.16) !important;
+  background-color: rgba(255, 255, 255, 0.18) !important;
   color: #ffffff !important;
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
+}
+html.am-artist-immersive .am-glass-pill * {
+  color: #ffffff !important;
 }
 html.am-artist-immersive #main-view main .encore-inverted-light-set {
   --background-base: rgba(255, 255, 255, 0.16) !important;
@@ -1623,11 +1813,23 @@ main [style*="--background-color"] {
   color: rgba(255, 255, 255, 0.74);
 }
 
-.am-panel-scrolled #Desktop_PanelContainer_Id > div > div:first-child {
-  background: var(--am-glass-ctl) !important;
-  -webkit-backdrop-filter: var(--am-blur);
-  backdrop-filter: var(--am-blur);
-  border-bottom: 1px solid var(--am-separator);
+#Desktop_PanelContainer_Id .LEPAKXEXZcomXesFvrZz,
+#Desktop_PanelContainer_Id .FrzNGNchJMrcjyiyhO1S {
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  animation: none !important;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.am-panel-scrolled #Desktop_PanelContainer_Id .LEPAKXEXZcomXesFvrZz,
+.am-panel-scrolled #Desktop_PanelContainer_Id .FrzNGNchJMrcjyiyhO1S,
+#Desktop_PanelContainer_Id .LEPAKXEXZcomXesFvrZz.HPlSLSUXsn_u97TzPzWy {
+  background: var(--am-glass-sidebar) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(160%) !important;
+  backdrop-filter: blur(24px) saturate(160%) !important;
+  border-bottom: 1px solid var(--am-separator) !important;
+  box-shadow: none !important;
 }
 
 [data-testid="lyrics-npv-section"] {

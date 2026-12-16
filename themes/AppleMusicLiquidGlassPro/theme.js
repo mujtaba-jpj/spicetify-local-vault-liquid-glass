@@ -15,6 +15,31 @@
   const COVER_RADII = new Set(["4px", "6px", "8px"]);
   const PREFS_KEY = "am-pro-glass-prefs";
 
+  // Load glass preferences before flagViews()/waitForHistory() can run synchronously
+  function loadGlassPrefs() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+      return {
+        clarity: ["liquid", "frosted", "clear"].includes(saved.clarity) ? saved.clarity : "liquid",
+        aura: saved.aura !== false,
+      };
+    } catch {
+      return { clarity: "liquid", aura: true };
+    }
+  }
+
+  let glassPrefs = loadGlassPrefs();
+  function applyGlassPrefs(next) {
+    glassPrefs = { ...glassPrefs, ...next };
+    const html = document.documentElement;
+    html.dataset.amClarity = glassPrefs.clarity;
+    html.dataset.amAura = glassPrefs.aura ? "on" : "off";
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(glassPrefs));
+    } catch {}
+  }
+  applyGlassPrefs(glassPrefs);
+
   // ---------------------------------------------------------------------------
   // 1. Cover Rounding + View Flagging + Home Wash & Image Modal Tagging
   // ---------------------------------------------------------------------------
@@ -154,7 +179,9 @@
     });
     root.toggle("am-canvas", hasCanvas);
 
-    // Detect Artist page with full-bleed hero banner photo & extract the ARTIST's own image URL
+    // Detect Artist page & extract the ARTIST's own hero banner photo (or artist avatar for
+    // bannerless artists like Kanye West). Never check beforeNode.height since Spotify makes
+    // .before-scroll-node height: 0 with an absolutely-positioned child!
     const mainView = document.getElementById("main-view");
     const artistMain = mainView?.querySelector("main") || null;
     const isArtistRoute = pathname.startsWith("/artist/") || Boolean(document.querySelector('[data-testid="artist-page"]'));
@@ -165,9 +192,12 @@
         for (const el of beforeNode.querySelectorAll("*")) {
           const inlineBg = el.style?.backgroundImage || "";
           const compBg = getComputedStyle(el).backgroundImage || "";
-          const match = (inlineBg + " " + compBg).match(/url\((['"]?)(https?:\/\/[^'")]+|data:image\/[^'")]+)\1\)/i);
-          if (match && match[2]) {
-            heroUrl = match[2];
+          const match = (inlineBg + " " + compBg).match(
+            /url\(\s*(?:"((?:https?:\/\/|data:image\/)[^"]+)"|'((?:https?:\/\/|data:image\/)[^']+)'|((?:https?:\/\/|data:image\/)[^)\s]+))\s*\)/i
+          );
+          const extracted = match && (match[1] || match[2] || match[3]);
+          if (extracted) {
+            heroUrl = extracted;
             break;
           }
           if (el.tagName === "IMG" && el.src && !el.src.includes("equaliser")) {
@@ -181,7 +211,7 @@
         if (headerImg?.src && !headerImg.src.includes("equaliser")) heroUrl = headerImg.src;
       }
     }
-    const hasHeroBanner = Boolean(isArtistRoute && heroUrl);
+    const hasHeroBanner = Boolean(isArtistRoute && heroUrl && glassPrefs.aura);
     root.toggle("am-hero-banner", hasHeroBanner);
     root.toggle("am-artist-immersive", hasHeroBanner);
     if (hasHeroBanner) {
@@ -193,8 +223,17 @@
       // Use #main-view main directly (Spotify 1.3.13 doesn't always use section[data-testid="artist-page"]!)
       if (artistMain && mainView) {
         const mvW = mainView.getBoundingClientRect().width || 800;
-        artistMain.querySelectorAll("div:not(.am-clear-bg)").forEach((d) => {
+        artistMain.querySelectorAll("div:not(.am-clear-bg), span:not(.am-glass-pill)").forEach((d) => {
+          const bg = getComputedStyle(d).backgroundColor || "";
+          // Catch small solid-white pills (like Artist Pick "Posted By ...") so they don't go white-on-white
+          const r = d.getBoundingClientRect();
+          if (bg === "rgb(255, 255, 255)" && r.height > 14 && r.height <= 46 && r.width > 40 && r.width < 340 && !d.closest("button[data-testid='play-button']")) {
+            d.classList.add("am-glass-pill");
+            return;
+          }
           if (
+            d.tagName !== "DIV" ||
+            d.classList.contains("am-clear-bg") ||
             d.closest("button") ||
             d.closest('[data-encore-id="card"]') ||
             d.closest('[data-encore-id="chip"]') ||
@@ -202,9 +241,7 @@
           ) {
             return;
           }
-          const r = d.getBoundingClientRect();
           if (r.width < mvW * 0.5 || r.height < 80) return;
-          const bg = getComputedStyle(d).backgroundColor || "";
           if (bg.startsWith("rgb(") || (bg.startsWith("rgba(") && parseFloat(bg.split(",")[3]) > 0.8)) {
             d.classList.add("am-clear-bg");
           }
@@ -274,6 +311,10 @@
   }
 
   function syncTopBar(bg) {
+    if (document.documentElement.classList.contains("am-main-scrolled")) {
+      bg.parentElement?.style.setProperty("--am-tb", "1");
+      return;
+    }
     const op = parseFloat(bg.style.opacity);
     bg.parentElement?.style.setProperty("--am-tb", Number.isNaN(op) ? "0" : String(Math.min(1, op * 2.6)));
   }
@@ -401,7 +442,16 @@
         }
         alignSet.add(event.target);
       }
-      if (event.target.matches?.("#Desktop_PanelContainer_Id > div > div > [data-overlayscrollbars-viewport]")) {
+      if (event.target.matches?.(".main-view-container__scroll-node > [data-overlayscrollbars-viewport]")) {
+        const st = event.target.scrollTop;
+        const scrolled = st > 160;
+        document.documentElement.classList.toggle("am-main-scrolled", scrolled);
+        const topBar = document.querySelector("#main-view .main-topBar-container");
+        if (topBar) {
+          topBar.style.setProperty("--am-tb", scrolled ? "1" : String(Math.max(0, Math.min(1, (st - 100) / 80))));
+        }
+      }
+      if (event.target.matches?.("#Desktop_PanelContainer_Id [data-overlayscrollbars-viewport]")) {
         document.documentElement.classList.toggle("am-panel-scrolled", event.target.scrollTop > 0);
       }
     },
@@ -426,6 +476,8 @@
       flagViews();
     };
     history.listen((loc) => {
+      document.documentElement.classList.remove("am-main-scrolled");
+      document.querySelector("#main-view .main-topBar-container")?.style.setProperty("--am-tb", "0");
       onRoute(loc);
       document
         .querySelector(".main-view-container__scroll-node > [data-overlayscrollbars-viewport]")
@@ -466,32 +518,7 @@
     { passive: true }
   );
 
-  // ---------------------------------------------------------------------------
-  // 3. Liquid Glass Preferences (Glass Clarity + Ambient Artwork Aura)
-  // ---------------------------------------------------------------------------
-  function loadGlassPrefs() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
-      return {
-        clarity: ["liquid", "frosted", "clear"].includes(saved.clarity) ? saved.clarity : "liquid",
-        aura: saved.aura !== false,
-      };
-    } catch {
-      return { clarity: "liquid", aura: true };
-    }
-  }
-
-  let glassPrefs = loadGlassPrefs();
-  function applyGlassPrefs(next) {
-    glassPrefs = { ...glassPrefs, ...next };
-    const html = document.documentElement;
-    html.dataset.amClarity = glassPrefs.clarity;
-    html.dataset.amAura = glassPrefs.aura ? "on" : "off";
-    try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify(glassPrefs));
-    } catch {}
-  }
-  applyGlassPrefs(glassPrefs);
+  // Glass preferences are initialized near the top of the file before flagViews() runs.
 
   // ---------------------------------------------------------------------------
   // 4. Scheme, Accent & Liquid Glass Control Center Popover
@@ -797,12 +824,13 @@
     const auraBtn = document.createElement("button");
     auraBtn.type = "button";
     auraBtn.className = "am-picker-toggle" + (glassPrefs.aura ? " active" : "");
-    auraBtn.innerHTML = `<span>Ambient Album Aura</span><span class="am-switch-pill"><span></span></span>`;
+    auraBtn.innerHTML = `<span>Artist Hero Gradient</span><span class="am-switch-pill"><span></span></span>`;
     auraBtn.onclick = (e) => {
       e.stopPropagation();
       const nextAura = !glassPrefs.aura;
       applyGlassPrefs({ aura: nextAura });
       auraBtn.classList.toggle("active", nextAura);
+      flagViews();
     };
     picker.append(auraBtn);
 
