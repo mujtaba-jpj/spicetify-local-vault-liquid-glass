@@ -1,0 +1,9 @@
+# Local upstream reference clone (never push or mix with our repo)
+upstream-liquid-glass/
+
+# Python & macOS artifacts
+__pycache__/
+*.py[cod]
+.DS_Store
+*.log
+*.db

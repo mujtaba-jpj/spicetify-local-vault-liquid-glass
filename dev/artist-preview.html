@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" data-am-mode="light" data-am-clarity="liquid" data-am-aura="on">
+<head>
+  <meta charset="utf-8" />
+  <title>Apple Music Immersive Artist Page Preview</title>
+  <style>
+    :root {
+      --spice-text: #111114;
+      --spice-rgb-text: 17, 17, 20;
+      --spice-subtext: #636369;
+      --spice-rgb-subtext: 99, 99, 105;
+      --spice-main: #f7f7fa;
+      --spice-rgb-main: 247, 247, 250;
+      --spice-main-elevated: #ffffff;
+      --spice-highlight: #e6e6ec;
+      --spice-sidebar: #f2f2f7;
+      --spice-player: #ffffff;
+      --spice-rgb-player: 255, 255, 255;
+      --spice-card: #ffffff;
+      --spice-rgb-card: 255, 255, 255;
+      --spice-button: #fa2d48;
+      --spice-rgb-button: 250, 45, 72;
+      --spice-button-active: #e0203e;
+      --spice-on-accent: #ffffff;
+    }
+    html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; background: var(--spice-main); color: var(--spice-text); }
+    .Root { height: 100vh; width: 100vw; }
+    .Root > div:first-child {
+      display: grid; height: 100vh; width: 100vw;
+      grid-template-columns: 220px 1fr;
+      grid-template-rows: 64px 1fr [now-playing-bar-start] auto [now-playing-bar-end];
+      grid-template-areas: "global-nav global-nav" "left-sidebar main-view" "now-playing-bar now-playing-bar";
+    }
+    #global-nav-bar { grid-area: global-nav; position: relative; display: flex; align-items: center; justify-content: space-between; }
+    #Desktop_LeftSidebar_Id { grid-area: left-sidebar; padding: 12px 10px 110px; }
+    #Desktop_LeftSidebar_Id + div { grid-area: now-playing-bar; align-self: end; }
+    #main-view { grid-area: main-view; overflow: hidden; position: relative; }
+    .main-view-container, .main-view-container__scroll-node, .main-view-container__scroll-node > [data-overlayscrollbars-viewport] { height: 100%; overflow-y: auto; box-sizing: border-box; position: relative; }
+    .before-scroll-node { position: absolute; top: 0; left: 0; right: 0; height: 390px; pointer-events: none; z-index: 0; }
+    .before-scroll-node > div { width: 100%; height: 100%; position: relative; background-size: cover; background-position: center 22%; }
+    .mock-icon-btn { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; cursor: pointer; }
+    .mock-npb-inner { display: grid; grid-template-columns: 1fr 1.4fr 1fr; align-items: center; gap: 16px; }
+    .mock-bar-track { width: 100%; max-width: 380px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.26); overflow: hidden; }
+    .mock-bar-fill { width: 35%; height: 100%; border-radius: 99px; }
+  </style>
+  <link rel="stylesheet" href="/themes/AppleMusicLiquidGlassPro/user.css" />
+</head>
+<body>
+  <div class="Root">
+    <div>
+      <div id="global-nav-bar">
+        <div style="display:flex;gap:8px;align-items:center;">
+          <div><div class="main-globalNav-historyButtons am-history" style="display:flex;"><button class="mock-icon-btn">‹</button><button class="mock-icon-btn">›</button></div></div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="main-globalNav-navLink mock-icon-btn">⌂</button>
+          <form role="search"><input style="width:320px;height:38px;padding:0 16px;outline:none;font-size:13px;" placeholder="What do you want to play?" /></form>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <div class="am-actions" style="display:flex;"><button class="mock-icon-btn">🔔</button><button class="mock-icon-btn">👥</button></div>
+          <button data-testid="user-widget-link" class="mock-icon-btn" style="border-radius:50%;background:#333;color:#fff;font-size:12px;">M</button>
+        </div>
+      </div>
+
+      <div id="Desktop_LeftSidebar_Id">
+        <div style="font-size:15px;font-weight:700;padding:8px 10px 12px;">Your Library</div>
+        <div role="row" aria-selected="true"><div style="display:flex;align-items:center;gap:10px;padding:8px 10px;"><div style="width:40px;height:40px;border-radius:8px;background:#3a4a5e;"></div><div><div style="font-weight:600;font-size:13px;color:var(--am-accent);">Elliott Smith</div><div style="font-size:11.5px;color:var(--spice-subtext);">Artist</div></div></div></div>
+      </div>
+
+      <div>
+        <footer data-testid="now-playing-bar">
+          <div class="mock-npb-inner">
+            <div style="display:flex;align-items:center;gap:12px;">
+              <div data-testid="CoverSlotCollapsed__container" style="width:44px;height:44px;"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Crect width='44' height='44' fill='%23d4a373'/%3E%3C/svg%3E" width="44" height="44" alt="" /></div>
+              <div><div style="font-weight:600;font-size:13.5px;color:var(--spice-text);">Between The Bars</div><div style="font-size:12px;color:var(--spice-subtext);">Elliott Smith</div></div>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+              <div style="display:flex;align-items:center;gap:16px;"><span style="color:var(--am-accent);">⇄</span><span>⏮</span><button data-testid="control-button-playpause" style="width:32px;height:32px;border-radius:50%;border:0;display:flex;align-items:center;justify-content:center;">▶</button><span>⏭</span><span>↻</span></div>
+              <div class="mock-bar-track"><div class="mock-bar-fill x-progressBar-fillColor"></div></div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:flex-end;gap:12px;"><span>🎤</span><span>≡</span><span>🔊</span><div class="mock-bar-track" style="width:78px;"><div class="mock-bar-fill x-progressBar-fillColor" style="width:68%;"></div></div></div>
+          </div>
+        </footer>
+      </div>
+
+      <div id="main-view">
+        <div class="main-view-container">
+          <div class="main-view-container__scroll-node">
+            <div data-overlayscrollbars-viewport>
+              <div class="main-view-container__scroll-node-child" style="position:relative;">
+                <div class="before-scroll-node">
+                  <!-- Simulating Tame Impala-style bright blue sky top + warm earthy lower half -->
+                  <div style="background-image: url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='500'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%236ec3f4'/%3E%3Cstop offset='38%25' stop-color='%23c8b294'/%3E%3Cstop offset='72%25' stop-color='%236b5645'/%3E%3Cstop offset='100%25' stop-color='%2343352b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1200' height='500' fill='url(%23g)'/%3E%3Ccircle cx='600' cy='250' r='140' fill='%232c221d' opacity='0.55'/%3E%3C/svg%3E&quot;);"></div>
+                </div>
+                <main style="position:relative;z-index:1;">
+                  <section data-testid="artist-page">
+                    <div data-testid="entity-header" style="padding:175px 32px 24px;">
+                      <div style="font-size:13px;font-weight:600;margin-bottom:6px;">✓ Verified Artist</div>
+                      <h1 data-testid="adaptiveEntityTitle" style="margin:0;font-size:74px;line-height:1.02;">Tame Impala</h1>
+                      <div style="font-size:14px;margin-top:12px;opacity:0.86;">28,412,900 monthly listeners</div>
+                    </div>
+                    <!-- Simulating Spotify's 5-level deeply nested opaque white wrapper below the hero! -->
+                    <div><div><div><div style="background-color:#f7f7fa;padding:18px 32px 130px;">
+                      <div style="display:flex;align-items:center;gap:14px;margin-bottom:26px;">
+                        <button data-testid="play-button" style="width:52px;height:52px;border-radius:50%;border:0;font-size:20px;cursor:pointer;">▶</button>
+                        <button data-encore-id="buttonSecondary" style="padding:8px 18px;font-weight:600;font-size:13px;border:1px solid;cursor:pointer;">Following</button>
+                      </div>
+                      <h2 style="margin:0 0 14px;font-size:22px;">Popular</h2>
+                      <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:32px;">
+                        <div style="display:grid;grid-template-columns:28px 44px 1fr 120px 56px;align-items:center;gap:12px;padding:8px 10px;border-radius:10px;background:var(--am-raised);">
+                          <span style="opacity:0.7;">1</span><div style="width:40px;height:40px;border-radius:8px;background:#8c6a4a;"></div>
+                          <div><div style="font-weight:600;font-size:14px;">Between The Bars</div><div style="font-size:12px;opacity:0.7;">Elliott Smith</div></div>
+                          <span style="opacity:0.7;font-size:13px;">277,881,472</span><span style="opacity:0.7;font-size:13px;">2:21</span>
+                        </div>
+                        <div style="display:grid;grid-template-columns:28px 44px 1fr 120px 56px;align-items:center;gap:12px;padding:8px 10px;">
+                          <span style="opacity:0.7;">2</span><div style="width:40px;height:40px;border-radius:8px;background:#4a6b8c;"></div>
+                          <div><div style="font-weight:600;font-size:14px;">Clementine</div><div style="font-size:12px;opacity:0.7;">Elliott Smith</div></div>
+                          <span style="opacity:0.7;font-size:13px;">41,311,397</span><span style="opacity:0.7;font-size:13px;">2:46</span>
+                        </div>
+                      </div>
+                      <h2 style="margin:0 0 14px;font-size:22px;">About</h2>
+                      <button data-testid="artist-about-card" style="width:520px;height:220px;border:0;padding:24px;text-align:left;display:flex;flex-direction:column;justify-content:flex-end;background-image:linear-gradient(rgba(0,0,0,0.1),rgba(0,0,0,0.68)),linear-gradient(135deg,#2d3436,#1e272e);color:#111;">
+                        <div style="font-weight:700;font-size:15px;margin-bottom:6px;">2,748,386 monthly listeners</div>
+                        <div style="font-size:13px;line-height:1.45;">An acclaimed singer-songwriter with a distinctively melancholic sound, Elliott Smith was a member of the thriving music scene of Portland, Oregon…</div>
+                      </button>
+                    </div></div></div></div>
+                  </section>
+                </main>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.Spicetify = {
+      Player: { data: { item: { metadata: { image_xlarge_url: "" } } }, addEventListener() {} },
+      Platform: { History: { location: { pathname: "/artist/elliott" }, listen() {} } },
+    };
+  </script>
+  <script src="/themes/AppleMusicLiquidGlassPro/theme.js"></script>
+</body>
+</html>

@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en" data-am-mode="light" data-am-clarity="liquid" data-am-aura="on" class="am-has-cover am-home">
+<head>
+  <meta charset="utf-8" />
+  <title>Spicetify Visual Audit — 6 Fixes Verification</title>
+  <style>
+    :root {
+      --spice-text: #111114;
+      --spice-rgb-text: 17, 17, 20;
+      --spice-subtext: #636369;
+      --spice-rgb-subtext: 99, 99, 105;
+      --spice-main: #f7f7fa;
+      --spice-rgb-main: 247, 247, 250;
+      --spice-main-elevated: #ffffff;
+      --spice-highlight: #e6e6ec;
+      --spice-sidebar: #f2f2f7;
+      --spice-player: #ffffff;
+      --spice-rgb-player: 255, 255, 255;
+      --spice-card: #ffffff;
+      --spice-rgb-card: 255, 255, 255;
+      --spice-button: #fa2d48;
+      --spice-rgb-button: 250, 45, 72;
+      --spice-button-active: #e0203e;
+      --spice-on-accent: #ffffff;
+      --am-cover: linear-gradient(135deg, #f3a683, #778beb, #f8a5c2);
+    }
+    html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; background: var(--spice-main); color: var(--spice-text); }
+    .Root { height: 100vh; width: 100vw; }
+    .Root > div:first-child {
+      display: grid; height: 100vh; width: 100vw;
+      grid-template-columns: 230px 1fr 290px;
+      grid-template-rows: 64px 1fr [now-playing-bar-start] auto [now-playing-bar-end];
+      grid-template-areas:
+        "global-nav global-nav global-nav"
+        "left-sidebar main-view right-sidebar"
+        "now-playing-bar now-playing-bar now-playing-bar";
+    }
+    #global-nav-bar { grid-area: global-nav; position: relative; display: flex; align-items: center; justify-content: space-between; }
+    #Desktop_LeftSidebar_Id { grid-area: left-sidebar; padding: 12px 10px 110px; overflow-y: auto; }
+    #Desktop_LeftSidebar_Id + div { grid-area: now-playing-bar; align-self: end; }
+    #main-view { grid-area: main-view; overflow: hidden; position: relative; }
+    #Desktop_PanelContainer_Id { grid-area: right-sidebar; padding: 16px 14px 110px; overflow-y: auto; z-index: 4; /* simulate Spotify's high right-panel z-index */ }
+    .main-view-container { height: 100%; overflow: hidden; }
+    .main-view-container__scroll-node, .main-view-container__scroll-node > [data-overlayscrollbars-viewport] { height: 100%; overflow-y: auto; box-sizing: border-box; }
+    .mock-nav-group { display: flex; align-items: center; gap: 10px; }
+    .mock-icon-btn { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; cursor: pointer; }
+    .mock-search { width: 320px; height: 38px; padding: 0 16px; outline: none; font-size: 13px; }
+    .mock-row-inner { display: flex; align-items: center; gap: 10px; padding: 8px 10px; font-size: 13px; background: rgba(0,0,0,0.08); border-top: 1px solid rgba(0,0,0,0.12); }
+    .mock-npb-inner { display: grid; grid-template-columns: 1fr 1.4fr 1fr; align-items: center; gap: 16px; }
+    .mock-npb-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .mock-npb-center { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .mock-npb-controls { display: flex; align-items: center; gap: 16px; }
+    .mock-npb-right { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+    .mock-bar-track { width: 100%; max-width: 400px; height: 4px; border-radius: 99px; background: rgba(128,128,140,0.28); overflow: hidden; }
+    .mock-bar-fill { width: 42%; height: 100%; border-radius: 99px; }
+  </style>
+  <link rel="stylesheet" href="/themes/AppleMusicLiquidGlassPro/user.css" />
+</head>
+<body>
+  <div class="Root">
+    <div>
+      <div id="global-nav-bar">
+        <div class="mock-nav-group">
+          <div><div class="main-globalNav-historyButtons am-history" style="display:flex;"><button class="mock-icon-btn">‹</button><button class="mock-icon-btn">›</button></div></div>
+        </div>
+        <div class="mock-nav-group">
+          <button class="main-globalNav-navLink mock-icon-btn">⌂</button>
+          <form role="search"><input class="mock-search" placeholder="What do you want to play?" /></form>
+        </div>
+        <div class="mock-nav-group">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div class="am-actions" style="display:flex;"><button class="mock-icon-btn">🔔</button><button class="mock-icon-btn">👥</button></div>
+            <button data-testid="user-widget-link" class="mock-icon-btn" style="border-radius:50%;background:#333;color:#fff;font-size:12px;">M</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Left Sidebar with active row simulating Spotify's inner grey + top border -->
+      <div id="Desktop_LeftSidebar_Id">
+        <div style="font-size:15px;font-weight:700;padding:8px 10px 12px;">Your Library</div>
+        <div role="row" aria-selected="true">
+          <div class="mock-row-inner">
+            <div style="width:42px;height:42px;border-radius:8px;background:linear-gradient(135deg,#8ab,#456);flex-shrink:0;"></div>
+            <div><div style="font-weight:600;color:var(--am-accent);">Life is like a box of…</div><div style="font-size:11.5px;color:var(--spice-subtext);">Playlist · Mujtaba</div></div>
+          </div>
+        </div>
+        <div role="row" style="margin-top:4px;">
+          <div class="mock-row-inner" style="background:transparent;border:0;">
+            <div style="width:42px;height:42px;border-radius:8px;background:linear-gradient(135deg,#2c3e50,#3498db);flex-shrink:0;"></div>
+            <div><div style="font-weight:600;">Blonde</div><div style="font-size:11.5px;color:var(--spice-subtext);">Album · Frank Ocean</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Now Playing Bar Wrapper (#Desktop_LeftSidebar_Id + div) with white cover art in dark wrapper -->
+      <div>
+        <footer data-testid="now-playing-bar">
+          <div class="mock-npb-inner">
+            <div class="mock-npb-left">
+              <div data-testid="CoverSlotCollapsed__container" style="background:#000;border-radius:4px;width:46px;height:46px;">
+                <div data-testid="cover-art-button" style="background:#000;width:46px;height:46px;">
+                  <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='46' height='46'%3E%3Crect width='46' height='46' fill='%23ffffff'/%3E%3Ccircle cx='23' cy='23' r='12' fill='%23fa2d48'/%3E%3C/svg%3E" width="46" height="46" alt="" />
+                </div>
+              </div>
+              <div style="min-width:0;">
+                <div style="font-weight:600;font-size:13.5px;color:var(--spice-text);">Pressure</div>
+                <div style="font-size:12px;color:var(--spice-subtext);">2hollis</div>
+              </div>
+            </div>
+            <div class="mock-npb-center">
+              <div class="mock-npb-controls">
+                <span style="color:var(--am-accent);">⇄</span><span>⏮</span>
+                <button data-testid="control-button-playpause" style="width:32px;height:32px;border-radius:50%;border:0;display:flex;align-items:center;justify-content:center;">⏸</button>
+                <span>⏭</span><span>↻</span>
+              </div>
+              <div class="mock-bar-track"><div class="mock-bar-fill x-progressBar-fillColor"></div></div>
+            </div>
+            <div class="mock-npb-right">
+              <span>🎤</span><span>≡</span><span>🔊</span>
+              <div class="mock-bar-track" style="width:76px;"><div class="mock-bar-fill x-progressBar-fillColor" style="width:72%;"></div></div>
+              <span>⛶</span>
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      <!-- Main View simulating Home page's muddy olive/brown chip bar -->
+      <div id="main-view">
+        <div class="main-view-container">
+          <div class="main-view-container__scroll-node">
+            <div data-overlayscrollbars-viewport>
+              <div class="main-view-container__scroll-node-child">
+                <main>
+                  <section data-testid="home-page" style="padding:18px 24px 120px;">
+                    <div style="background-color:rgb(72,62,40);padding:12px 16px;border-radius:0;margin-bottom:20px;">
+                      <div style="display:flex;gap:8px;">
+                        <button data-encore-id="chip" aria-checked="true" style="border:0;background:none;padding:0;"><span style="display:inline-block;padding:6px 14px;font-size:13px;">All</span></button>
+                        <button data-encore-id="chip" aria-checked="false" style="border:0;background:none;padding:0;"><span style="display:inline-block;padding:6px 14px;font-size:13px;">Music</span></button>
+                        <button data-encore-id="chip" aria-checked="false" style="border:0;background:none;padding:0;"><span style="display:inline-block;padding:6px 14px;font-size:13px;">Audiobooks</span></button>
+                      </div>
+                    </div>
+                    <h2 style="margin:0 0 14px;font-size:22px;">Recommended for today</h2>
+                    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px;">
+                      <div class="main-card-card"><div style="aspect-ratio:1;border-radius:10px;background:linear-gradient(135deg,#2c3e50,#4ca1af);margin-bottom:8px;"></div><div style="font-weight:600;font-size:13.5px;">ye</div><div style="font-size:12px;color:var(--spice-subtext);">Kanye West</div></div>
+                      <div class="main-card-card"><div style="aspect-ratio:1;border-radius:10px;background:linear-gradient(135deg,#833ab4,#fd1d1d,#fcb045);margin-bottom:8px;"></div><div style="font-weight:600;font-size:13.5px;">Grace</div><div style="font-size:12px;color:var(--spice-subtext);">Jeff Buckley</div></div>
+                      <div class="main-card-card"><div style="aspect-ratio:1;border-radius:10px;background:linear-gradient(135deg,#11998e,#38ef7d);margin-bottom:8px;"></div><div style="font-weight:600;font-size:13.5px;">Souvlaki</div><div style="font-size:12px;color:var(--spice-subtext);">Slowdive</div></div>
+                      <div class="main-card-card"><div style="aspect-ratio:1;border-radius:10px;background:linear-gradient(135deg,#232526,#414345);margin-bottom:8px;"></div><div style="font-weight:600;font-size:13.5px;">Blonde</div><div style="font-size:12px;color:var(--spice-subtext);">Frank Ocean</div></div>
+                    </div>
+                    <button id="open-lightbox" style="margin-top:20px;padding:8px 16px;border-radius:999px;border:0;background:var(--am-raised);color:var(--spice-text);cursor:pointer;">Test Album Art Lightbox</button>
+                  </section>
+                </main>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Panel OPEN -->
+      <div id="Desktop_PanelContainer_Id">
+        <div style="font-weight:700;font-size:14px;margin-bottom:12px;">Life is like a box of chocolates</div>
+        <div style="aspect-ratio:1;border-radius:14px;background:linear-gradient(135deg,#fa2d48,#ff9f0a,#2c3e50);margin-bottom:12px;"></div>
+        <div style="font-weight:700;font-size:18px;">Go Slowly</div>
+        <div style="font-size:13px;color:var(--spice-subtext);margin-bottom:16px;">Radiohead</div>
+        <div data-testid="lyrics-npv-section" style="padding:16px;">
+          <div style="font-weight:700;font-size:13px;margin-bottom:8px;">Lyrics preview</div>
+          <div style="font-weight:600;font-size:15px;line-height:1.5;">Over here<br/>Come slowly<br/>Come slowly to me</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden Album Art Lightbox Modal for testing -->
+  <div id="test-modal-wrap" style="display:none;position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,0.52);align-items:center;justify-content:center;">
+    <div class="GenericModal" role="dialog">
+      <div style="display:flex;flex-direction:column;align-items:center;padding:12px;">
+        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='420'%3E%3Crect width='420' height='420' fill='%23efefef'/%3E%3Ctext x='210' y='72' font-family='Helvetica' font-size='44' font-weight='bold' text-anchor='middle'%3Eblond%3C/text%3E%3Crect x='110' y='105' width='200' height='240' fill='%233d6b59'/%3E%3C/svg%3E" width="420" height="420" alt="blond" />
+        <button id="close-lightbox">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.Spicetify = {
+      Player: { data: { item: { metadata: { image_xlarge_url: "" } } }, addEventListener() {} },
+      Platform: { History: { location: { pathname: "/" }, listen() {} } },
+    };
+    document.getElementById("open-lightbox").onclick = () => {
+      document.getElementById("test-modal-wrap").style.display = "flex";
+    };
+    document.getElementById("close-lightbox").onclick = () => {
+      document.getElementById("test-modal-wrap").style.display = "none";
+    };
+  </script>
+  <script src="/themes/AppleMusicLiquidGlassPro/theme.js"></script>
+</body>
+</html>

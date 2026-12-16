@@ -1,0 +1,1017 @@
+/* ==========================================================================
+   Local Vault — Ultra-Minimal Apple Music Style
+   Golden Rule: Calm, borderless content surfaces; Liquid Glass reserved for
+   floating popovers, modals, and preview dock.
+   ========================================================================== */
+
+.lv-root {
+  --lv-text: var(--spice-text, #ffffff);
+  --lv-subtext: var(--spice-subtext, rgba(255, 255, 255, 0.56));
+  --lv-accent: var(--spice-button, #fa2d48);
+  --lv-accent-soft: rgba(var(--spice-rgb-button, 250, 45, 72), 0.14);
+  --lv-surface: rgba(var(--spice-rgb-text, 255, 255, 255), 0.045);
+  --lv-surface-hover: rgba(var(--spice-rgb-text, 255, 255, 255), 0.085);
+  --lv-hairline: rgba(var(--spice-rgb-text, 255, 255, 255), 0.08);
+  --lv-glass-sheet: var(--am-glass-sheet, rgba(26, 26, 32, 0.78));
+  --lv-glass-edge: var(--am-glass-edge-strong, rgba(var(--spice-rgb-text, 255, 255, 255), 0.14));
+  --lv-glass-rim: var(--am-rim, inset 0 0.75px 0 rgba(255, 255, 255, 0.24));
+  --lv-glass-shadow: var(--am-shadow-sheet, 0 20px 52px rgba(0, 0, 0, 0.45));
+  --lv-success: #30d158;
+  --lv-danger: #ff453a;
+  --lv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  position: relative;
+  min-height: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 20px 32px 120px;
+  color: var(--lv-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  box-sizing: border-box;
+}
+
+.lv-root *,
+.lv-root *::before,
+.lv-root *::after {
+  box-sizing: border-box;
+}
+
+/* Floating Liquid Glass Sheet (ONLY for modals, action menus, preview dock) */
+.lv-sheet {
+  background-color: var(--lv-glass-sheet);
+  background-image: var(--am-sheen, none);
+  backdrop-filter: blur(36px) saturate(195%);
+  -webkit-backdrop-filter: blur(36px) saturate(195%);
+  border: 1px solid var(--lv-glass-edge);
+  box-shadow: var(--lv-glass-rim), var(--lv-glass-shadow);
+  border-radius: 18px;
+}
+
+/* Header — pure minimal Apple Music typography, zero tacky icon box */
+.lv-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--lv-hairline);
+}
+
+.lv-title {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.lv-subtitle {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--lv-subtext);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lv-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lv-danger);
+}
+.lv-dot.online {
+  background: var(--lv-success);
+}
+
+.lv-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Minimal Controls & Buttons (clean, borderless or whisper-soft surface) */
+.lv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--lv-surface);
+  color: var(--lv-text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s var(--lv-ease), transform 0.14s var(--lv-ease), opacity 0.16s;
+  white-space: nowrap;
+}
+
+.lv-btn:hover:not(:disabled) {
+  background: var(--lv-surface-hover);
+}
+
+.lv-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.lv-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.lv-btn-ghost {
+  background: transparent;
+  color: var(--lv-subtext);
+}
+
+.lv-btn-ghost:hover:not(:disabled) {
+  background: var(--lv-surface);
+  color: var(--lv-text);
+}
+
+.lv-btn-primary {
+  background: var(--lv-accent);
+  color: var(--spice-on-accent, #ffffff);
+  font-weight: 600;
+}
+
+.lv-btn-primary:hover:not(:disabled) {
+  background: var(--spice-button-active, var(--lv-accent));
+  filter: brightness(1.05);
+}
+
+.lv-btn-sm {
+  height: 29px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.lv-btn-icon {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--lv-subtext);
+}
+
+.lv-btn-icon:hover:not(:disabled) {
+  background: var(--lv-surface-hover);
+  color: var(--lv-text);
+}
+
+.lv-btn:focus-visible,
+.lv-tab:focus-visible,
+.lv-pill:focus-visible {
+  outline: 2px solid var(--lv-accent);
+  outline-offset: 2px;
+}
+
+.lv-btn:focus:not(:focus-visible),
+.lv-tab:focus:not(:focus-visible),
+.lv-pill:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Custom minimal checkboxes (no bright white default squares in Dark Mode) */
+.lv-root input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border-radius: 4px;
+  border: 1.5px solid rgba(var(--spice-rgb-text, 255, 255, 255), 0.24);
+  background: transparent;
+  cursor: pointer;
+  display: inline-grid;
+  place-content: center;
+  transition: background 0.14s, border-color 0.14s;
+  flex-shrink: 0;
+}
+
+.lv-root input[type="checkbox"]:hover {
+  border-color: rgba(var(--spice-rgb-text, 255, 255, 255), 0.45);
+}
+
+.lv-root input[type="checkbox"]:checked {
+  background: var(--lv-accent);
+  border-color: var(--lv-accent);
+}
+
+.lv-root input[type="checkbox"]:checked::after {
+  content: "";
+  width: 8px;
+  height: 5px;
+  border-left: 1.8px solid #ffffff;
+  border-bottom: 1.8px solid #ffffff;
+  transform: rotate(-45deg) translateY(-1px);
+}
+
+.lv-btn-danger {
+  color: var(--lv-danger);
+}
+
+/* Segmented Navigation + Search */
+.lv-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+
+.lv-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--lv-surface);
+}
+
+.lv-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--lv-subtext);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.18s var(--lv-ease), color 0.18s;
+}
+
+.lv-tab:hover {
+  color: var(--lv-text);
+}
+
+.lv-tab.active {
+  background: var(--lv-surface-hover);
+  color: var(--lv-text);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+.lv-tab-count {
+  font-size: 11px;
+  color: var(--lv-subtext);
+  font-variant-numeric: tabular-nums;
+}
+
+.lv-search-wrap {
+  position: relative;
+  min-width: 220px;
+  flex: 0 1 280px;
+}
+
+.lv-input,
+.lv-select {
+  width: 100%;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--lv-hairline);
+  background: var(--lv-surface);
+  color: var(--lv-text);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.16s, background 0.16s;
+}
+
+.lv-search-wrap .lv-input {
+  height: 34px;
+  border-radius: 999px;
+  padding-left: 34px;
+  border-color: transparent;
+}
+
+.lv-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--lv-subtext);
+  pointer-events: none;
+  display: flex;
+}
+
+.lv-input:focus,
+.lv-select:focus {
+  border-color: var(--lv-accent);
+  background: var(--lv-surface-hover);
+}
+
+/* Offline Banner */
+.lv-offline-card {
+  padding: 18px 20px;
+  margin-bottom: 22px;
+  border-radius: 16px;
+  background: var(--lv-surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.lv-code {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  user-select: all;
+}
+
+/* Drop & Download Zone — calm, minimal, spacious */
+.lv-dropzone {
+  padding: 36px 28px;
+  text-align: center;
+  border-radius: 20px;
+  background: var(--lv-surface);
+  border: 1.5px dashed var(--lv-hairline);
+  transition: border-color 0.2s var(--lv-ease), background 0.2s var(--lv-ease);
+  margin-bottom: 26px;
+}
+
+.lv-dropzone.dragover {
+  border-color: var(--lv-accent);
+  background: var(--lv-accent-soft);
+}
+
+.lv-drop-title {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.lv-drop-sub {
+  margin: 0 auto 20px;
+  max-width: 560px;
+  font-size: 13px;
+  color: var(--lv-subtext);
+  line-height: 1.45;
+}
+
+.lv-url-bar {
+  display: flex;
+  gap: 8px;
+  max-width: 700px;
+  margin: 0 auto;
+}
+
+.lv-url-bar .lv-input {
+  flex: 1;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 14px;
+}
+
+.lv-url-bar .lv-btn {
+  height: 42px;
+  padding: 0 20px;
+}
+
+.lv-platforms {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--lv-subtext);
+}
+
+/* Probe Result Panel */
+.lv-probe-card {
+  padding: 22px 24px;
+  border-radius: 18px;
+  background: var(--lv-surface);
+  margin-bottom: 26px;
+}
+
+.lv-probe-top {
+  display: grid;
+  grid-template-columns: 128px 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 720px) {
+  .lv-probe-top {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lv-probe-art {
+  width: 128px;
+  height: 128px;
+  border-radius: 12px;
+  object-fit: cover;
+  background: var(--lv-surface-hover);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.24);
+}
+
+.lv-best-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: var(--lv-surface);
+  margin: 12px 0 16px;
+}
+
+.lv-format-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.lv-format-option {
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  background: var(--lv-surface);
+  color: var(--lv-text);
+  cursor: pointer;
+  transition: background 0.16s var(--lv-ease), border-color 0.16s;
+}
+
+.lv-format-option:hover {
+  background: var(--lv-surface-hover);
+}
+
+.lv-format-option.selected {
+  background: var(--lv-accent-soft);
+  border-color: var(--lv-accent);
+}
+
+.lv-format-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+
+.lv-format-desc {
+  font-size: 11.5px;
+  color: var(--lv-subtext);
+  line-height: 1.35;
+}
+
+.lv-format-tags {
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--lv-subtext);
+}
+
+.lv-tag-accent {
+  color: var(--lv-accent);
+}
+
+.lv-tag-ok {
+  color: var(--lv-success);
+}
+
+.lv-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.lv-field label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--lv-subtext);
+  margin-bottom: 5px;
+}
+
+.lv-playlist-entries {
+  max-height: 260px;
+  overflow-y: auto;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.14);
+  margin-bottom: 16px;
+}
+
+.lv-playlist-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--lv-hairline);
+  font-size: 13px;
+}
+
+.lv-playlist-row:last-child {
+  border-bottom: none;
+}
+
+/* Queue */
+.lv-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.lv-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lv-job-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--lv-surface);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.lv-job-art {
+  width: 44px;
+  height: 44px;
+  border-radius: 9px;
+  object-fit: cover;
+  background: var(--lv-surface-hover);
+  flex-shrink: 0;
+}
+
+.lv-job-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.lv-progress-bar {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--lv-hairline);
+  overflow: hidden;
+  margin-top: 7px;
+}
+
+.lv-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--lv-accent);
+  transition: width 0.25s linear;
+}
+
+.lv-progress-fill.done {
+  background: var(--lv-success);
+}
+
+/* Stats Strip (Folders Tab) */
+.lv-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.lv-stat-card {
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--lv-surface);
+}
+
+.lv-stat-val {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.lv-stat-label {
+  font-size: 12px;
+  color: var(--lv-subtext);
+  margin-top: 2px;
+}
+
+/* Albums & Artists Grids — Borderless Apple Music Style! */
+.lv-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 22px 16px;
+}
+
+.lv-media-card {
+  padding: 10px;
+  margin: -10px;
+  border-radius: 16px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  transition: background 0.18s var(--lv-ease);
+  display: flex;
+  flex-direction: column;
+}
+
+.lv-media-card:hover {
+  background: var(--lv-surface);
+}
+
+.lv-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 11px;
+  overflow: hidden;
+  margin-bottom: 10px;
+  background: var(--lv-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--lv-subtext);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.20);
+}
+
+.lv-cover-wrap.round {
+  border-radius: 50%;
+}
+
+.lv-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lv-cover-play {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(20, 20, 24, 0.72);
+  backdrop-filter: blur(14px);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.18s var(--lv-ease), transform 0.18s var(--lv-ease), background 0.16s;
+  cursor: pointer;
+}
+
+.lv-media-card:hover .lv-cover-play {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.lv-cover-play:hover {
+  background: var(--lv-accent);
+  transform: scale(1.06);
+}
+
+.lv-card-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lv-card-sub {
+  font-size: 12px;
+  color: var(--lv-subtext);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lv-card-meta {
+  font-size: 11px;
+  color: var(--lv-subtext);
+  opacity: 0.78;
+  margin-top: 3px;
+}
+
+/* Detail Hero */
+.lv-detail-hero {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: flex-end;
+  padding: 6px 0 24px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--lv-hairline);
+}
+
+.lv-detail-cover {
+  width: 180px;
+  height: 180px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--lv-surface);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--lv-subtext);
+  flex-shrink: 0;
+}
+
+.lv-detail-cover.round {
+  border-radius: 50%;
+}
+
+/* Track List — Open, Minimal Apple Music Table (NO heavy bordered container or 6 action circles!) */
+.lv-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.lv-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lv-pill {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--lv-surface);
+  color: var(--lv-subtext);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s;
+}
+
+.lv-pill:hover {
+  background: var(--lv-surface-hover);
+  color: var(--lv-text);
+}
+
+.lv-pill.active {
+  background: var(--lv-accent);
+  color: var(--spice-on-accent, #ffffff);
+  font-weight: 600;
+}
+
+.lv-track-table {
+  width: 100%;
+}
+
+.lv-track-row {
+  display: grid;
+  grid-template-columns: 28px 42px minmax(180px, 2.4fr) minmax(120px, 1.3fr) 128px 56px 72px;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border-bottom: 1px solid var(--lv-hairline);
+  transition: background 0.14s var(--lv-ease);
+}
+
+.lv-track-row.lv-track-head {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--lv-subtext);
+  border-radius: 0;
+  padding-bottom: 9px;
+}
+
+.lv-track-row:not(.lv-track-head):hover {
+  background: var(--lv-surface);
+}
+
+.lv-track-row.selected {
+  background: var(--lv-accent-soft);
+}
+
+.lv-track-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--lv-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--lv-subtext);
+  cursor: pointer;
+  position: relative;
+}
+
+.lv-track-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lv-thumb-play {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.52);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+
+.lv-track-row:hover .lv-thumb-play {
+  opacity: 1;
+}
+
+.lv-fmt-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--lv-subtext);
+  font-variant-numeric: tabular-nums;
+}
+
+.lv-fmt-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lv-subtext);
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.lv-fmt-dot.ready {
+  background: var(--lv-success);
+  opacity: 1;
+}
+
+.lv-fmt-dot.lossless {
+  background: #64d2ff;
+  opacity: 0.9;
+}
+
+.lv-truncate {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Whisper-quiet hover-only row actions (just Edit + More) */
+.lv-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+
+.lv-track-row:hover .lv-row-actions,
+.lv-track-row.menu-open .lv-row-actions {
+  opacity: 1;
+}
+
+/* Floating Liquid Glass Context Action Menu */
+.lv-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+}
+
+.lv-menu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 210px;
+  padding: 5px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.lv-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 11px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--lv-text);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.lv-menu-item:hover {
+  background: var(--lv-accent-soft);
+}
+
+.lv-menu-item.danger {
+  color: var(--lv-danger);
+}
+
+.lv-menu-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--lv-hairline);
+}
+
+/* Modal */
+.lv-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.lv-modal {
+  width: min(600px, 95vw);
+  max-height: 86vh;
+  overflow-y: auto;
+  padding: 24px 26px;
+}
+
+/* Floating Preview Mini-Player */
+.lv-preview-dock {
+  position: fixed;
+  right: 22px;
+  bottom: 98px;
+  z-index: 900;
+  width: min(360px, calc(100vw - 44px));
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lv-preview-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lv-preview-dock audio {
+  width: 100%;
+  height: 30px;
+}
+
+/* Empty States */
+.lv-empty {
+  text-align: center;
+  padding: 56px 24px;
+  color: var(--lv-subtext);
+  font-size: 14px;
+}
+
+@media (max-width: 960px) {
+  .lv-track-row {
+    grid-template-columns: 26px 40px 1.6fr 110px 64px;
+  }
+  .lv-col-album,
+  .lv-col-dur {
+    display: none;
+  }
+}

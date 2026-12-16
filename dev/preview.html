@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en" data-am-mode="dark" data-am-clarity="liquid" data-am-aura="on" class="am-has-cover am-local-vault">
+<head>
+  <meta charset="utf-8" />
+  <title>Spicetify Live UI Preview — Apple Music Liquid Glass Pro + Local Vault</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <style>
+    :root {
+      --spice-text: #ffffff;
+      --spice-rgb-text: 255, 255, 255;
+      --spice-subtext: #a1a1a6;
+      --spice-rgb-subtext: 161, 161, 166;
+      --spice-main: #07070a;
+      --spice-rgb-main: 7, 7, 10;
+      --spice-main-elevated: #1c1c20;
+      --spice-highlight: #2c2c32;
+      --spice-sidebar: #121216;
+      --spice-player: #1c1c22;
+      --spice-rgb-player: 28, 28, 34;
+      --spice-card: #1a1a20;
+      --spice-rgb-card: 26, 26, 32;
+      --spice-button: #fa2d48;
+      --spice-rgb-button: 250, 45, 72;
+      --spice-button-active: #ff4f68;
+      --spice-on-accent: #ffffff;
+      --am-cover: linear-gradient(135deg, #3b1d5e, #0e3a5c, #5c1630);
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--spice-main);
+      color: var(--spice-text);
+    }
+    /* Faithful Spotify Desktop CSS Grid */
+    .Root { height: 100vh; width: 100vw; }
+    .Root > div:first-child {
+      display: grid;
+      height: 100vh;
+      width: 100vw;
+      grid-template-columns: 240px 1fr;
+      grid-template-rows: 64px 1fr [now-playing-bar-start] auto [now-playing-bar-end];
+      grid-template-areas:
+        "global-nav global-nav"
+        "left-sidebar main-view"
+        "now-playing-bar now-playing-bar";
+    }
+    #global-nav-bar {
+      grid-area: global-nav;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    #Desktop_LeftSidebar_Id {
+      grid-area: left-sidebar;
+      padding: 12px 10px 110px;
+      overflow-y: auto;
+    }
+    #Desktop_LeftSidebar_Id + div {
+      grid-area: now-playing-bar;
+      align-self: end;
+    }
+    #main-view {
+      grid-area: main-view;
+      overflow: hidden;
+      position: relative;
+    }
+    .main-view-container {
+      height: 100%;
+      overflow: hidden;
+    }
+    .main-view-container__scroll-node,
+    .main-view-container__scroll-node > [data-overlayscrollbars-viewport] {
+      height: 100%;
+      overflow-y: auto;
+      box-sizing: border-box;
+    }
+    .mock-nav-group { display: flex; align-items: center; gap: 10px; }
+    .mock-icon-btn {
+      width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center;
+      border: 0; background: transparent; color: inherit; cursor: pointer;
+    }
+    .mock-search { width: 340px; height: 38px; padding: 0 16px; outline: none; font-size: 13px; }
+    .mock-sidebar-item {
+      display: flex; align-items: center; gap: 10px; padding: 8px 10px; font-size: 13px; cursor: pointer;
+    }
+    .mock-sidebar-art {
+      width: 40px; height: 40px; border-radius: 8px; background: linear-gradient(135deg, #fa2d48, #5e5ce6); flex-shrink: 0;
+    }
+    .mock-npb-inner {
+      display: grid; grid-template-columns: 1fr 1.4fr 1fr; align-items: center; gap: 16px;
+    }
+    .mock-npb-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .mock-npb-center { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .mock-npb-controls { display: flex; align-items: center; gap: 16px; }
+    .mock-npb-right { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+    .mock-bar-track { width: 100%; max-width: 420px; height: 4px; border-radius: 99px; background: rgba(128,128,140,0.28); overflow: hidden; }
+    .mock-bar-fill { width: 38%; height: 100%; border-radius: 99px; }
+  </style>
+  <link rel="stylesheet" href="/themes/AppleMusicLiquidGlassPro/user.css" />
+  <link rel="stylesheet" href="/spicetify-apps/local-vault/style.css" />
+</head>
+<body>
+  <div class="Root">
+    <div>
+      <!-- 1. Global Nav Bar -->
+      <div id="global-nav-bar">
+        <div class="mock-nav-group">
+          <div>
+            <div class="main-globalNav-historyButtons am-history" style="display:flex;">
+              <button class="mock-icon-btn" aria-label="Back">‹</button>
+              <button class="mock-icon-btn" aria-label="Forward">›</button>
+            </div>
+          </div>
+          <div class="custom-navlinks-scrollable_container">
+            <button class="custom-navlink mock-icon-btn" aria-label="Local Vault" title="Local Vault">↓</button>
+          </div>
+        </div>
+        <div class="mock-nav-group">
+          <button class="main-globalNav-navLink mock-icon-btn" aria-label="Home">⌂</button>
+          <form role="search"><input class="mock-search" placeholder="What do you want to play?" /></form>
+        </div>
+        <div class="mock-nav-group">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div class="am-actions" style="display:flex;">
+              <button class="mock-icon-btn" aria-label="Notifications">🔔</button>
+              <button class="mock-icon-btn" aria-label="Friend Activity">👥</button>
+            </div>
+            <button data-testid="user-widget-link" class="mock-icon-btn" style="border-radius:50%;background:#333;color:#fff;font-size:12px;">M</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Left Sidebar -->
+      <div id="Desktop_LeftSidebar_Id">
+        <div style="font-size:15px;font-weight:700;padding:8px 10px 12px;">Your Library</div>
+        <div role="row" aria-selected="true" class="mock-sidebar-item">
+          <div class="mock-sidebar-art"></div>
+          <div><div style="font-weight:600;">Blonde</div><div style="font-size:11.5px;color:var(--spice-subtext);">Album · Frank Ocean</div></div>
+        </div>
+        <div role="row" class="mock-sidebar-item">
+          <div class="mock-sidebar-art" style="background:linear-gradient(135deg,#2c3e50,#3498db);"></div>
+          <div><div style="font-weight:600;">Endless</div><div style="font-size:11.5px;color:var(--spice-subtext);">Local · 33 tracks</div></div>
+        </div>
+        <div role="row" class="mock-sidebar-item">
+          <div class="mock-sidebar-art" style="background:linear-gradient(135deg,#11998e,#38ef7d);"></div>
+          <div><div style="font-weight:600;">Phoebe Bridgers</div><div style="font-size:11.5px;color:var(--spice-subtext);">Artist</div></div>
+        </div>
+      </div>
+
+      <!-- 3. Now Playing Bar Wrapper (#Desktop_LeftSidebar_Id + div) -->
+      <div>
+        <footer data-testid="now-playing-bar">
+          <div class="mock-npb-inner">
+            <div class="mock-npb-left">
+              <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Crect width='48' height='48' fill='%232c2c34'/%3E%3C/svg%3E" width="46" height="46" alt="" />
+              <div style="min-width:0;">
+                <div style="font-weight:600;font-size:13.5px;color:var(--spice-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Not Real [V3] [BEST OF]</div>
+                <div style="font-size:12px;color:var(--spice-subtext);">Local Files</div>
+              </div>
+            </div>
+            <div class="mock-npb-center">
+              <div class="mock-npb-controls">
+                <span style="color:var(--am-accent);">⇄</span>
+                <span>⏮</span>
+                <button data-testid="control-button-playpause" style="width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;">▶</button>
+                <span>⏭</span>
+                <span>↻</span>
+              </div>
+              <div class="mock-bar-track"><div class="mock-bar-fill x-progressBar-fillColor"></div></div>
+            </div>
+            <div class="mock-npb-right">
+              <span>≡</span>
+              <span>🔊</span>
+              <div class="mock-bar-track" style="width:84px;"><div class="mock-bar-fill x-progressBar-fillColor" style="width:72%;"></div></div>
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      <!-- 4. Main View -->
+      <div id="main-view">
+        <div class="main-view-container">
+          <div class="main-view-container__scroll-node">
+            <div data-overlayscrollbars-viewport>
+              <div class="main-view-container__scroll-node-child">
+                <main id="app-mount"></main>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Minimal Spicetify runtime shim for live preview
+    window.Spicetify = {
+      React: window.React,
+      showNotification(msg) { console.log("[Toast]", msg); },
+      Player: {
+        data: { item: { metadata: { image_xlarge_url: "" } } },
+        addEventListener() {},
+        playUri(uri) { console.log("playUri", uri); },
+      },
+      Platform: {
+        History: { location: { pathname: "/local-vault" }, listen() {}, push() {} },
+        LocalFilesAPI: { async getTracks() { return []; } },
+      },
+    };
+  </script>
+  <script src="/themes/AppleMusicLiquidGlassPro/theme.js"></script>
+  <script src="/spicetify-apps/local-vault/index.js"></script>
+  <script>
+    const root = ReactDOM.createRoot(document.getElementById("app-mount"));
+    root.render(window.render());
+  </script>
+</body>
+</html>
