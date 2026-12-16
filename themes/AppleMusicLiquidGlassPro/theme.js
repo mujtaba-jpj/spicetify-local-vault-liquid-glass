@@ -14,6 +14,21 @@
   const COVER_SELECTOR = "#main-view img, #Desktop_LeftSidebar_Id img, #Desktop_PanelContainer_Id img";
   const COVER_RADII = new Set(["4px", "6px", "8px"]);
   const PREFS_KEY = "am-pro-glass-prefs";
+  const PLAYER_BUTTON_ITEMS = [
+    { key: "lyrics", label: "Lyrics", defaultOn: true },
+    { key: "queue", label: "Queue", defaultOn: true },
+    { key: "connect", label: "Connect to a device", defaultOn: true },
+    { key: "fullscreen", label: "Fullscreen", defaultOn: true },
+    { key: "miniplayer", label: "Miniplayer", defaultOn: false },
+  ];
+
+  function normalizePlayerButtons(raw) {
+    const out = {};
+    for (const item of PLAYER_BUTTON_ITEMS) {
+      out[item.key] = raw && typeof raw[item.key] === "boolean" ? raw[item.key] : item.defaultOn;
+    }
+    return out;
+  }
 
   // Load glass preferences before flagViews()/waitForHistory() can run synchronously
   function loadGlassPrefs() {
@@ -22,18 +37,45 @@
       return {
         clarity: ["liquid", "frosted", "clear"].includes(saved.clarity) ? saved.clarity : "liquid",
         aura: saved.aura !== false,
+        playerButtons: normalizePlayerButtons(saved.playerButtons),
       };
     } catch {
-      return { clarity: "liquid", aura: true };
+      return { clarity: "liquid", aura: true, playerButtons: normalizePlayerButtons(null) };
     }
   }
 
+  // [maxWidth, centerWidth, volumeWidth, rightGap] indexed by visible extra button count (0..5).
+  // Keeps the 3-column grid (1fr | center | 1fr) strictly centered while widening the volume
+  // slider and tightening the capsule when buttons are hidden so both sides stay balanced.
+  const PLAYER_LAYOUTS = [
+    [696, 260, 148, 0],
+    [716, 264, 126, 2],
+    [740, 268, 106, 2],
+    [768, 272, 90, 2],
+    [796, 276, 74, 0],
+    [828, 276, 66, 0],
+  ];
+
   let glassPrefs = loadGlassPrefs();
   function applyGlassPrefs(next) {
-    glassPrefs = { ...glassPrefs, ...next };
+    const mergedButtons = next.playerButtons
+      ? normalizePlayerButtons({ ...glassPrefs.playerButtons, ...next.playerButtons })
+      : glassPrefs.playerButtons;
+    glassPrefs = { ...glassPrefs, ...next, playerButtons: mergedButtons };
     const html = document.documentElement;
     html.dataset.amClarity = glassPrefs.clarity;
     html.dataset.amAura = glassPrefs.aura ? "on" : "off";
+    let visibleExtra = 0;
+    for (const item of PLAYER_BUTTON_ITEMS) {
+      const enabled = Boolean(glassPrefs.playerButtons[item.key]);
+      html.classList.toggle("am-hide-btn-" + item.key, !enabled);
+      if (enabled) visibleExtra++;
+    }
+    const [maxW, centerW, volW, rGap] = PLAYER_LAYOUTS[Math.min(PLAYER_LAYOUTS.length - 1, visibleExtra)];
+    html.style.setProperty("--am-npb-max", maxW + "px");
+    html.style.setProperty("--am-npb-center", centerW + "px");
+    html.style.setProperty("--am-vol-w", volW + "px");
+    html.style.setProperty("--am-npb-rgap", rGap + "px");
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(glassPrefs));
     } catch {}
@@ -824,15 +866,45 @@
     const auraBtn = document.createElement("button");
     auraBtn.type = "button";
     auraBtn.className = "am-picker-toggle" + (glassPrefs.aura ? " active" : "");
+    auraBtn.setAttribute("role", "switch");
+    auraBtn.setAttribute("aria-checked", String(glassPrefs.aura));
     auraBtn.innerHTML = `<span>Artist Hero Gradient</span><span class="am-switch-pill"><span></span></span>`;
     auraBtn.onclick = (e) => {
       e.stopPropagation();
       const nextAura = !glassPrefs.aura;
       applyGlassPrefs({ aura: nextAura });
       auraBtn.classList.toggle("active", nextAura);
+      auraBtn.setAttribute("aria-checked", String(nextAura));
       flagViews();
     };
     picker.append(auraBtn);
+
+    const btnSectionLabel = document.createElement("div");
+    btnSectionLabel.className = "am-picker-section-label";
+    btnSectionLabel.textContent = "Player Buttons";
+    picker.append(btnSectionLabel);
+
+    const btnGroup = document.createElement("div");
+    btnGroup.className = "am-picker-group";
+    for (const item of PLAYER_BUTTON_ITEMS) {
+      const enabled = Boolean(glassPrefs.playerButtons[item.key]);
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "am-picker-toggle" + (enabled ? " active" : "");
+      row.setAttribute("role", "switch");
+      row.setAttribute("aria-checked", String(enabled));
+      row.dataset.amPlayerBtn = item.key;
+      row.innerHTML = `<span>${item.label}</span><span class="am-switch-pill"><span></span></span>`;
+      row.onclick = (e) => {
+        e.stopPropagation();
+        const nextVal = !glassPrefs.playerButtons[item.key];
+        applyGlassPrefs({ playerButtons: { [item.key]: nextVal } });
+        row.classList.toggle("active", nextVal);
+        row.setAttribute("aria-checked", String(nextVal));
+      };
+      btnGroup.append(row);
+    }
+    picker.append(btnGroup);
 
     document.body.append(picker);
     const r = dot.getBoundingClientRect();

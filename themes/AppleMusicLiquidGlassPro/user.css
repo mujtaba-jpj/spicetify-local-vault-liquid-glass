@@ -24,22 +24,22 @@
   --am-active-tint: rgba(var(--spice-rgb-button), 0.16);
   --am-separator: rgba(255, 255, 255, 0.075);
 
-  /* Navigation & Control Layer Liquid Glass (Dark — sleek, restrained, calm) */
-  --am-glass-capsule: rgba(28, 28, 34, 0.58);
-  --am-glass-ctl: rgba(34, 34, 42, 0.52);
-  --am-glass-ctl-hover: rgba(52, 52, 62, 0.68);
-  --am-glass-sheet: rgba(26, 26, 32, 0.72);
+  /* Navigation & Control Layer Liquid Glass (Dark — Liquid default) */
+  --am-glass-capsule: rgba(28, 28, 36, 0.46);
+  --am-glass-ctl: rgba(36, 36, 46, 0.44);
+  --am-glass-ctl-hover: rgba(56, 56, 68, 0.68);
+  --am-glass-sheet: rgba(24, 24, 32, 0.62);
   --am-glass-sidebar: rgba(14, 14, 18, 0.72);
   --am-glass-stage: rgba(var(--spice-rgb-main), 0.80);
 
   /* Subtle hairline glass edges (single crisp Fresnel edge, zero double-bevel) */
-  --am-glass-edge: rgba(255, 255, 255, 0.11);
-  --am-glass-edge-strong: rgba(255, 255, 255, 0.16);
+  --am-glass-edge: rgba(255, 255, 255, 0.13);
+  --am-glass-edge-strong: rgba(255, 255, 255, 0.20);
 
   /* Crisp optical glass blur — NO displacement noise distortion */
-  --am-blur: blur(34px) saturate(210%) brightness(1.05);
-  --am-blur-lens: blur(36px) saturate(215%) brightness(1.05);
-  --am-blur-sheet: blur(38px) saturate(195%) brightness(1.03);
+  --am-blur: blur(28px) saturate(210%) brightness(1.06);
+  --am-blur-lens: blur(30px) saturate(225%) brightness(1.08);
+  --am-blur-sheet: blur(34px) saturate(200%) brightness(1.04);
   --am-blur-sidebar: blur(32px) saturate(175%);
 
   /* Clean single-layer top specular highlight (no dark bottom groove!) */
@@ -86,18 +86,18 @@ html[data-am-mode="light"] {
   --am-active-tint: rgba(var(--spice-rgb-button), 0.13);
   --am-separator: rgba(0, 0, 0, 0.075);
 
-  --am-glass-capsule: rgba(255, 255, 255, 0.68);
-  --am-glass-ctl: rgba(255, 255, 255, 0.66);
-  --am-glass-ctl-hover: rgba(255, 255, 255, 0.88);
-  --am-glass-sheet: rgba(252, 252, 255, 0.80);
+  --am-glass-capsule: rgba(255, 255, 255, 0.56);
+  --am-glass-ctl: rgba(255, 255, 255, 0.58);
+  --am-glass-ctl-hover: rgba(255, 255, 255, 0.86);
+  --am-glass-sheet: rgba(252, 252, 255, 0.72);
   --am-glass-sidebar: rgba(246, 246, 250, 0.72);
   --am-glass-stage: rgba(249, 249, 252, 0.68);
   --am-glass-edge: rgba(0, 0, 0, 0.08);
-  --am-glass-edge-strong: rgba(0, 0, 0, 0.12);
+  --am-glass-edge-strong: rgba(0, 0, 0, 0.13);
 
-  --am-blur: blur(32px) saturate(205%) brightness(1.03);
-  --am-blur-lens: blur(34px) saturate(210%) brightness(1.03);
-  --am-blur-sheet: blur(36px) saturate(195%) brightness(1.04);
+  --am-blur: blur(28px) saturate(205%) brightness(1.04);
+  --am-blur-lens: blur(30px) saturate(215%) brightness(1.04);
+  --am-blur-sheet: blur(34px) saturate(195%) brightness(1.04);
 
   --am-rim:
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
@@ -116,27 +116,55 @@ html[data-am-mode="light"] {
   --am-aura-opacity: 0.22;
 }
 
-/* Glass Clarity Presets */
+/* Glass Clarity Presets (applies across capsules, controls, sheets/popovers, and sidebars) */
 html[data-am-clarity="frosted"] {
-  --am-blur-lens: blur(44px) saturate(185%) brightness(1.02);
-  --am-blur: blur(42px) saturate(185%) brightness(1.02);
-  --am-glass-capsule: rgba(26, 26, 32, 0.78);
-  --am-glass-ctl: rgba(34, 34, 42, 0.74);
+  --am-blur: blur(52px) saturate(125%) brightness(1.00);
+  --am-blur-lens: blur(56px) saturate(125%) brightness(1.00);
+  --am-blur-sheet: blur(56px) saturate(125%) brightness(1.00);
+  --am-blur-sidebar: blur(48px) saturate(125%);
+  --am-glass-capsule: rgba(24, 24, 30, 0.84);
+  --am-glass-ctl: rgba(30, 30, 38, 0.82);
+  --am-glass-sheet: rgba(22, 22, 28, 0.88);
+  --am-glass-sidebar: rgba(14, 14, 18, 0.88);
+  --am-glass-edge: rgba(255, 255, 255, 0.09);
+  --am-glass-edge-strong: rgba(255, 255, 255, 0.12);
+  --am-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, transparent 100%);
 }
 html[data-am-mode="light"][data-am-clarity="frosted"] {
-  --am-glass-capsule: rgba(255, 255, 255, 0.86);
-  --am-glass-ctl: rgba(255, 255, 255, 0.86);
+  --am-glass-capsule: rgba(250, 250, 254, 0.90);
+  --am-glass-ctl: rgba(250, 250, 254, 0.90);
+  --am-glass-sheet: rgba(248, 248, 252, 0.93);
+  --am-glass-sidebar: rgba(244, 244, 248, 0.90);
+  --am-glass-edge: rgba(0, 0, 0, 0.07);
+  --am-glass-edge-strong: rgba(0, 0, 0, 0.10);
+  --am-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, transparent 100%);
 }
 
 html[data-am-clarity="clear"] {
-  --am-blur-lens: blur(18px) saturate(210%) brightness(1.06);
-  --am-blur: blur(16px) saturate(200%) brightness(1.05);
-  --am-glass-capsule: rgba(24, 24, 30, 0.38);
-  --am-glass-ctl: rgba(32, 32, 40, 0.38);
+  --am-blur: blur(10px) saturate(185%) brightness(1.08);
+  --am-blur-lens: blur(12px) saturate(195%) brightness(1.10);
+  --am-blur-sheet: blur(14px) saturate(185%) brightness(1.06);
+  --am-blur-sidebar: blur(16px) saturate(190%);
+  --am-glass-capsule: rgba(18, 18, 24, 0.20);
+  --am-glass-ctl: rgba(24, 24, 32, 0.22);
+  --am-glass-sheet: rgba(18, 18, 24, 0.36);
+  --am-glass-sidebar: rgba(14, 14, 18, 0.50);
+  --am-glass-edge: rgba(255, 255, 255, 0.20);
+  --am-glass-edge-strong: rgba(255, 255, 255, 0.28);
+  --am-rim:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.10);
 }
 html[data-am-mode="light"][data-am-clarity="clear"] {
-  --am-glass-capsule: rgba(255, 255, 255, 0.46);
-  --am-glass-ctl: rgba(255, 255, 255, 0.50);
+  --am-glass-capsule: rgba(255, 255, 255, 0.26);
+  --am-glass-ctl: rgba(255, 255, 255, 0.30);
+  --am-glass-sheet: rgba(252, 252, 255, 0.48);
+  --am-glass-sidebar: rgba(246, 246, 250, 0.52);
+  --am-glass-edge: rgba(0, 0, 0, 0.11);
+  --am-glass-edge-strong: rgba(0, 0, 0, 0.16);
+  --am-rim:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    inset 0 0 0 0.75px rgba(255, 255, 255, 0.70);
 }
 
 /* ==========================================================================
@@ -361,11 +389,14 @@ body,
   backdrop-filter: var(--am-blur-sheet);
   box-shadow: var(--am-rim), var(--am-shadow-sheet);
   color: var(--spice-text);
+  transition: background-color 0.24s var(--am-ease), border-color 0.24s var(--am-ease), box-shadow 0.24s var(--am-ease);
   transform-origin: 50% 0;
   animation: am-pop 0.2s var(--am-ease);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  max-height: calc(100vh - 88px);
+  overflow-y: auto;
 }
 
 .am-picker-header {
@@ -497,6 +528,53 @@ body,
 
 .am-picker-toggle.active .am-switch-pill > span {
   transform: translateX(14px);
+}
+
+.am-picker-section-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--spice-subtext);
+  margin-top: 2px;
+  padding: 10px 2px 0;
+  border-top: 1px solid var(--am-separator);
+}
+
+.am-picker-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--am-raised);
+  overflow: hidden;
+}
+
+.am-picker-group .am-picker-toggle {
+  border-radius: 0;
+  background: transparent;
+  padding: 7px 10px;
+}
+
+.am-picker-group .am-picker-toggle + .am-picker-toggle {
+  border-top: 1px solid var(--am-separator);
+}
+
+.am-picker-group .am-picker-toggle:hover {
+  background: var(--am-hover);
+}
+
+.am-picker-group .am-switch-pill {
+  width: 30px;
+  height: 18px;
+}
+
+.am-picker-group .am-switch-pill > span {
+  width: 14px;
+  height: 14px;
+}
+
+.am-picker-group .am-picker-toggle.active .am-switch-pill > span {
+  transform: translateX(12px);
 }
 
 @keyframes am-pop {
@@ -931,7 +1009,7 @@ input:checked ~ .x-toggle-indicatorWrapper {
   box-sizing: border-box !important;
   width: 100% !important;
   max-width: 100% !important;
-  padding: 0 18px 14px !important;
+  padding: 0 18px 12px !important;
   background: transparent !important;
   pointer-events: none;
   display: flex;
@@ -941,7 +1019,7 @@ input:checked ~ .x-toggle-indicatorWrapper {
 }
 
 .notistack-SnackbarContainer {
-  bottom: 106px !important;
+  bottom: 92px !important;
 }
 
 .main-view-container__scroll-node-child > *::after,
@@ -952,26 +1030,28 @@ input:checked ~ .x-toggle-indicatorWrapper {
   display: block;
   position: static !important;
   flex-shrink: 0;
-  height: var(--am-tail, 108px);
+  height: var(--am-tail, 92px);
 }
 
 .main-view-container > .after-scroll-node > *,
 .over-cinema-scroll > * {
-  margin-bottom: 104px;
+  margin-bottom: 88px;
 }
 
 [data-testid="now-playing-bar"] {
   --text-subdued: rgba(var(--spice-rgb-text), 0.68);
+  --slider-width: var(--am-vol-w, 74px);
   color: var(--text-subdued);
   box-sizing: border-box !important;
   width: 100% !important;
-  max-width: 980px !important;
+  max-width: var(--am-npb-max, 796px) !important;
   min-width: 0 !important;
   margin: 0 auto !important;
   padding: 0 !important;
   background: transparent !important;
   border: 0 !important;
   overflow: visible !important;
+  transition: max-width 0.26s var(--am-ease);
 }
 
 [data-testid="now-playing-bar"] > div {
@@ -1003,14 +1083,14 @@ input:checked ~ .x-toggle-indicatorWrapper {
   color: var(--am-accent) !important;
 }
 
-/* The Floating Liquid Glass Pill Capsule (Apple Music macOS Tahoe capsule shape) */
+/* The Floating Liquid Glass Pill Capsule (compact, balanced vertical breathing room) */
 [data-testid="now-playing-bar"] > div:not(.encore-bright-accent-set):not(div + div) {
   box-sizing: border-box !important;
   width: 100% !important;
   min-width: 0 !important;
   height: auto !important;
-  min-height: 64px;
-  padding: 7px 22px !important;
+  min-height: 60px !important;
+  padding: 9px 16px !important;
   background-color: var(--am-glass-capsule) !important;
   background-image: var(--am-sheen) !important;
   -webkit-backdrop-filter: var(--am-blur-lens) !important;
@@ -1018,27 +1098,172 @@ input:checked ~ .x-toggle-indicatorWrapper {
   border: 1px solid var(--am-glass-edge-strong) !important;
   border-radius: var(--am-radius-xl) !important;
   box-shadow: var(--am-rim), var(--am-shadow-capsule) !important;
+  transition: background-color 0.24s var(--am-ease), border-color 0.24s var(--am-ease), box-shadow 0.24s var(--am-ease);
   overflow: hidden;
 }
 
-/* Round cover art AND its wrapper containers cleanly (eliminates black corners behind white art!) */
+/* Strictly symmetric 3-column grid (1fr | center | 1fr): Play/Pause stays dead-center
+   regardless of how many right-side buttons are toggled on/off, while --am-npb-max,
+   --am-npb-center, and --am-vol-w rebalance both sides harmoniously with zero dead void. */
+[data-testid="now-playing-bar"] .dhrE1Mg11rVzWEJ5Xy84 {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, var(--am-npb-center, 276px)) minmax(0, 1fr) !important;
+  column-gap: 12px !important;
+  align-items: center !important;
+}
+
+[data-testid="now-playing-bar"] .dhrE1Mg11rVzWEJ5Xy84 > :not(.GT3btISbKLXrhHILRLON):not(.Fv_NJY1uLWlqyJ8IKpAP):not(._rXd41iaM5t1x5IDLxCJ) {
+  position: absolute;
+}
+
+[data-testid="now-playing-bar"] .GT3btISbKLXrhHILRLON {
+  grid-column: 1 !important;
+  grid-row: 1 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  padding-inline-start: 0 !important;
+}
+
+[data-testid="now-playing-bar"] .Fv_NJY1uLWlqyJ8IKpAP {
+  grid-column: 2 !important;
+  grid-row: 1 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  padding-inline: 0 !important;
+  box-sizing: border-box;
+}
+
+[data-testid="now-playing-bar"] ._rXd41iaM5t1x5IDLxCJ {
+  grid-column: 3 !important;
+  grid-row: 1 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  justify-content: flex-end !important;
+}
+
+[data-testid="now-playing-bar"] .Wd77zsAyau4UGFnxn60b {
+  gap: var(--am-npb-rgap, 0px) !important;
+  min-width: 0 !important;
+}
+
+/* Compact cover art (40x40, concentric inside 60px pill) & snug track text/save spacing */
+[data-testid="now-playing-bar"] .KV63eJ1zGaIa5XagjJrQ,
+[data-testid="now-playing-bar"] [data-testid="cover-art-container"] {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  margin-inline-end: 10px !important;
+  border-radius: 11px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+}
+
+/* Clamp Spotify's inner .uwwiIwtX2dHff_COFAk5 wrapper (inline style="width:56px;height:56px")
+   to 40x40 as well so cover art scales cleanly instead of cropping to its top-left 40x40 corner */
+[data-testid="now-playing-bar"] .SUdUG_bozBM2CMHlJS5s,
+[data-testid="now-playing-bar"] .DgXq9u_UeQGVJSUpd_SZ,
 [data-testid="now-playing-bar"] [data-testid="CoverSlotCollapsed__container"],
 [data-testid="now-playing-bar"] [data-testid="cover-art-button"],
 [data-testid="now-playing-bar"] [data-testid="cover-art-button"] > div,
+[data-testid="now-playing-bar"] [data-testid="cover-art-button"] > div > div,
+[data-testid="now-playing-bar"] .uwwiIwtX2dHff_COFAk5,
 [data-testid="now-playing-bar"] .main-coverSlotCollapsed-container,
 [data-testid="now-playing-bar"] .cover-art {
-  border-radius: 12px !important;
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 11px !important;
   background-color: transparent !important;
   overflow: hidden !important;
   box-shadow: none !important;
 }
 
-[data-testid="now-playing-bar"] img {
-  border-radius: 12px !important;
+[data-testid="now-playing-bar"] .KV63eJ1zGaIa5XagjJrQ img,
+[data-testid="now-playing-bar"] [data-testid="cover-art-image"],
+[data-testid="now-playing-bar"] ._9dnH_kVhLhyIcNFOL2z {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  object-position: center !important;
+  border-radius: 11px !important;
   display: block;
 }
 
+[data-testid="now-playing-bar"] .Lbox8s5ddUwuftPuCGyx,
+[data-testid="now-playing-bar"] .lj3TAfw9jg229KsSHRhD {
+  margin: 0 4px 0 0 !important;
+}
+
+[data-testid="now-playing-bar"] [data-testid="context-item-info-title"] {
+  font-size: 13px !important;
+  line-height: 1.25 !important;
+}
+
+[data-testid="now-playing-bar"] [data-testid="context-item-info-subtitles"] {
+  font-size: 11.5px !important;
+  line-height: 1.25 !important;
+}
+
+[data-testid="now-playing-bar"] .mwEYM4RdKZPixpS8uzJf {
+  gap: 6px !important;
+  margin: 0 0 0 4px !important;
+  flex-shrink: 0;
+}
+
+/* Transport row: tighter gap to progress bar so Play sits cleanly inside the pill with breathing room */
+[data-testid="now-playing-bar"] .vuoiRt9fgNnPtLEiyZog {
+  gap: 12px !important;
+  margin-bottom: 4px !important;
+  align-items: center !important;
+}
+
+[data-testid="now-playing-bar"] .DrJIZZWbvA4pKvYVywLD,
+[data-testid="now-playing-bar"] .Bvi4Chl0c9nYta36tPJg {
+  gap: 6px !important;
+  align-items: center !important;
+}
+
+[data-testid="now-playing-bar"] .IUYGQ1ar_HJsjBhthonA {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  min-block-size: 28px !important;
+  min-inline-size: 28px !important;
+  padding: 0 !important;
+}
+
+[data-testid="now-playing-bar"] .IUYGQ1ar_HJsjBhthonA.skPy8s8VBL2W3a3lo8zz::after {
+  width: 3px !important;
+  inline-size: 3px !important;
+  height: 3px !important;
+  bottom: 0 !important;
+}
+
+[data-testid="now-playing-bar"] .weMFn3vpjv4lq8BusKOw::before {
+  width: 3px !important;
+  inline-size: 3px !important;
+  height: 3px !important;
+  bottom: -2px !important;
+}
+
 [data-testid="now-playing-bar"] button[data-testid="control-button-playpause"] {
+  --encore-control-size-smaller: 28px;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  min-block-size: 28px !important;
+  min-inline-size: 28px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
   background-color: var(--spice-text) !important;
   color: var(--spice-main) !important;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.20);
@@ -1051,18 +1276,95 @@ input:checked ~ .x-toggle-indicatorWrapper {
 
 [data-testid="now-playing-bar"] button[data-testid="control-button-playpause"] > span,
 [data-testid="now-playing-bar"] button[data-testid="control-button-playpause"]:hover > span {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  min-block-size: 28px !important;
+  min-inline-size: 28px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
   background-color: var(--spice-text) !important;
   color: var(--spice-main) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+[data-testid="now-playing-bar"] button[data-testid="control-button-playpause"] svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+/* Toggleable right-side player buttons (controlled from #am-accent-picker in the top bar) */
+html.am-hide-btn-lyrics [data-testid="now-playing-bar"] [data-testid="lyrics-button"],
+html.am-hide-btn-lyrics [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="lyrics" i],
+html.am-hide-btn-queue [data-testid="now-playing-bar"] [data-testid="control-button-queue"],
+html.am-hide-btn-queue [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label="Queue" i],
+html.am-hide-btn-connect [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-describedby="connect-message-nudge"],
+html.am-hide-btn-connect [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="connect" i],
+html.am-hide-btn-miniplayer [data-testid="now-playing-bar"] [data-testid="pip-toggle-button"],
+html.am-hide-btn-miniplayer [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="miniplayer" i],
+html.am-hide-btn-fullscreen [data-testid="now-playing-bar"] [data-testid="fullscreen-mode-button"],
+html.am-hide-btn-fullscreen [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="full screen" i],
+html.am-hide-btn-fullscreen [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="fullscreen" i] {
+  display: none !important;
+}
+
+/* Remove leftover flex: 0 125px dead gap inside volume-bar wrapper and match 28px button grid */
+[data-testid="now-playing-bar"] [data-testid="volume-bar"],
+[data-testid="now-playing-bar"] .dsl5x4j2QJRUvU2Fud50 {
+  flex: 0 1 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+}
+
+[data-testid="now-playing-bar"] [data-testid="volume-bar-toggle-mute-button"] {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  min-block-size: 28px !important;
+  min-inline-size: 28px !important;
+  padding: 0 !important;
+}
+
+[data-testid="now-playing-bar"] .cIju5NuqJbJYWCA1y_N8 {
+  margin-right: 4px !important;
+  gap: 2px;
+}
+
+html.am-hide-btn-fullscreen.am-hide-btn-miniplayer [data-testid="now-playing-bar"] .cIju5NuqJbJYWCA1y_N8 {
+  margin-right: 0 !important;
+}
+
+[data-testid="now-playing-bar"] .f6qznX9ZxqApiZY21CjR:not(.BbvskFurY2ErUOMerplg) {
+  flex: 0 1 var(--am-vol-w, 74px);
+  width: var(--am-vol-w, 74px) !important;
+  min-width: 48px !important;
+  transition: width 0.24s var(--am-ease), flex-basis 0.24s var(--am-ease);
+}
+
+[data-testid="now-playing-bar"] .DSUa8XQQdkK79aqNQWKv {
+  --playback-bar-grid-gap: 6px !important;
+}
+
+[data-testid="now-playing-bar"] .Ffws6AUxL3EjVpYbWveP,
+[data-testid="now-playing-bar"] .Y3QsUYA_lx_2_SlfrMDw {
+  width: 32px !important;
+  font-size: 10.5px !important;
+  line-height: 1 !important;
+  height: 11px !important;
 }
 
 .playback-progressbar,
 [data-testid="playback-progressbar"] {
-  --progress-bar-height: 4px;
+  --progress-bar-height: 3.5px;
 }
 
 .playback-progressbar:hover,
 [data-testid="playback-progressbar"]:hover {
-  --progress-bar-height: 6px;
+  --progress-bar-height: 5px;
 }
 
 .x-progressBar-progressBarBg {
@@ -1542,10 +1844,26 @@ html.am-artist-immersive {
   --am-glass-sidebar: rgba(18, 18, 22, 0.64);
   --am-blur-sidebar: saturate(150%);
 }
+html[data-am-clarity="frosted"].am-artist-immersive {
+  --am-glass-sidebar: rgba(16, 16, 20, 0.84);
+  --am-blur-sidebar: saturate(115%);
+}
+html[data-am-clarity="clear"].am-artist-immersive {
+  --am-glass-sidebar: rgba(18, 18, 22, 0.44);
+  --am-blur-sidebar: saturate(165%);
+}
 
 html[data-am-mode="light"].am-artist-immersive {
   --am-glass-sidebar: rgba(250, 250, 253, 0.72);
   --am-blur-sidebar: saturate(145%) brightness(1.04);
+}
+html[data-am-mode="light"][data-am-clarity="frosted"].am-artist-immersive {
+  --am-glass-sidebar: rgba(248, 248, 252, 0.88);
+  --am-blur-sidebar: saturate(115%) brightness(1.02);
+}
+html[data-am-mode="light"][data-am-clarity="clear"].am-artist-immersive {
+  --am-glass-sidebar: rgba(250, 250, 253, 0.54);
+  --am-blur-sidebar: saturate(165%) brightness(1.05);
 }
 
 html.am-artist-immersive #Desktop_LeftSidebar_Id {
@@ -1743,18 +2061,32 @@ html.am-artist-immersive .main-topBar-container::before {
   background: rgba(22, 22, 26, 0.68) !important;
 }
 
-/* Floating player bar adapts cleanly to the immersive Artist page */
+/* Floating player bar adapts cleanly to the immersive Artist page (respecting Liquid/Frosted/Clear!) */
 html.am-artist-immersive [data-testid="now-playing-bar"] {
   --spice-text: #ffffff;
   --spice-rgb-text: 255, 255, 255;
   --spice-main: #141418;
   --text-base: #ffffff;
   --text-subdued: rgba(255, 255, 255, 0.76);
-  --am-glass-capsule: rgba(34, 34, 40, 0.48);
-  --am-glass-edge-strong: rgba(255, 255, 255, 0.20);
+  --am-glass-capsule: rgba(30, 30, 38, 0.44);
+  --am-glass-edge-strong: rgba(255, 255, 255, 0.22);
   --am-rim: inset 0 0.75px 0 rgba(255, 255, 255, 0.30), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
   --am-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.02) 45%, transparent 100%);
   color: rgba(255, 255, 255, 0.78);
+}
+
+html[data-am-clarity="frosted"].am-artist-immersive [data-testid="now-playing-bar"] {
+  --am-glass-capsule: rgba(22, 22, 28, 0.84);
+  --am-glass-edge-strong: rgba(255, 255, 255, 0.12);
+  --am-rim: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  --am-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, transparent 100%);
+}
+
+html[data-am-clarity="clear"].am-artist-immersive [data-testid="now-playing-bar"] {
+  --am-glass-capsule: rgba(18, 18, 24, 0.20);
+  --am-glass-edge-strong: rgba(255, 255, 255, 0.30);
+  --am-rim: inset 0 1px 0 rgba(255, 255, 255, 0.38), inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --am-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, transparent 50%);
 }
 
 /* Artist "About" Photo Card: always legible white text over a dark bottom gradient scrim
