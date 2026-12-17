@@ -19,18 +19,18 @@
   --am-on-accent: var(--spice-on-accent, #ffffff);
 
   /* Quiet content surfaces (NO heavy borders on content!) */
-  --am-raised: rgba(255, 255, 255, 0.055);
-  --am-hover: rgba(255, 255, 255, 0.09);
-  --am-active-tint: rgba(var(--spice-rgb-button), 0.16);
-  --am-separator: rgba(255, 255, 255, 0.075);
+  --am-raised: rgba(255, 255, 255, 0.06);
+  --am-hover: rgba(255, 255, 255, 0.10);
+  --am-active-tint: rgba(var(--spice-rgb-button), 0.18);
+  --am-separator: rgba(255, 255, 255, 0.085);
 
-  /* Navigation & Control Layer Liquid Glass (Dark — Liquid default) */
-  --am-glass-capsule: rgba(28, 28, 36, 0.46);
-  --am-glass-ctl: rgba(36, 36, 46, 0.44);
-  --am-glass-ctl-hover: rgba(56, 56, 68, 0.68);
-  --am-glass-sheet: rgba(24, 24, 32, 0.62);
-  --am-glass-sidebar: rgba(14, 14, 18, 0.72);
-  --am-glass-stage: rgba(var(--spice-rgb-main), 0.80);
+  /* Navigation & Control Layer Liquid Glass (Dark — macOS Apple Music graphite) */
+  --am-glass-capsule: rgba(44, 45, 50, 0.56);
+  --am-glass-ctl: rgba(54, 55, 62, 0.52);
+  --am-glass-ctl-hover: rgba(74, 75, 84, 0.72);
+  --am-glass-sheet: rgba(40, 41, 46, 0.72);
+  --am-glass-sidebar: rgba(37, 38, 41, 0.88);
+  --am-glass-stage: rgba(var(--spice-rgb-main), 0.92);
 
   /* Subtle hairline glass edges (single crisp Fresnel edge, zero double-bevel) */
   --am-glass-edge: rgba(255, 255, 255, 0.13);
@@ -122,10 +122,10 @@ html[data-am-clarity="frosted"] {
   --am-blur-lens: blur(56px) saturate(125%) brightness(1.00);
   --am-blur-sheet: blur(56px) saturate(125%) brightness(1.00);
   --am-blur-sidebar: blur(48px) saturate(125%);
-  --am-glass-capsule: rgba(24, 24, 30, 0.84);
-  --am-glass-ctl: rgba(30, 30, 38, 0.82);
-  --am-glass-sheet: rgba(22, 22, 28, 0.88);
-  --am-glass-sidebar: rgba(14, 14, 18, 0.88);
+  --am-glass-capsule: rgba(38, 39, 44, 0.88);
+  --am-glass-ctl: rgba(48, 49, 55, 0.86);
+  --am-glass-sheet: rgba(36, 37, 42, 0.92);
+  --am-glass-sidebar: rgba(35, 36, 39, 0.94);
   --am-glass-edge: rgba(255, 255, 255, 0.09);
   --am-glass-edge-strong: rgba(255, 255, 255, 0.12);
   --am-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, transparent 100%);
@@ -145,10 +145,10 @@ html[data-am-clarity="clear"] {
   --am-blur-lens: blur(12px) saturate(195%) brightness(1.10);
   --am-blur-sheet: blur(14px) saturate(185%) brightness(1.06);
   --am-blur-sidebar: blur(16px) saturate(190%);
-  --am-glass-capsule: rgba(18, 18, 24, 0.20);
-  --am-glass-ctl: rgba(24, 24, 32, 0.22);
-  --am-glass-sheet: rgba(18, 18, 24, 0.36);
-  --am-glass-sidebar: rgba(14, 14, 18, 0.50);
+  --am-glass-capsule: rgba(34, 35, 40, 0.24);
+  --am-glass-ctl: rgba(46, 47, 54, 0.28);
+  --am-glass-sheet: rgba(34, 35, 40, 0.42);
+  --am-glass-sidebar: rgba(37, 38, 41, 0.62);
   --am-glass-edge: rgba(255, 255, 255, 0.20);
   --am-glass-edge-strong: rgba(255, 255, 255, 0.28);
   --am-rim:
@@ -1104,19 +1104,20 @@ input:checked ~ .x-toggle-indicatorWrapper {
 
 /* Strictly symmetric 3-column grid (1fr | center | 1fr): Play/Pause stays dead-center
    regardless of how many right-side buttons are toggled on/off, while --am-npb-max,
-   --am-npb-center, and --am-vol-w rebalance both sides harmoniously with zero dead void. */
-[data-testid="now-playing-bar"] .dhrE1Mg11rVzWEJ5Xy84 {
+   --am-npb-center, and --am-vol-w rebalance both sides harmoniously with zero dead void.
+   Pairs permanent Spicetify semantic classes with unmapped hash fallbacks for update resilience. */
+[data-testid="now-playing-bar"] :is(.main-nowPlayingBar-nowPlayingBar, .dhrE1Mg11rVzWEJ5Xy84) {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) minmax(200px, var(--am-npb-center, 276px)) minmax(0, 1fr) !important;
   column-gap: 12px !important;
   align-items: center !important;
 }
 
-[data-testid="now-playing-bar"] .dhrE1Mg11rVzWEJ5Xy84 > :not(.GT3btISbKLXrhHILRLON):not(.Fv_NJY1uLWlqyJ8IKpAP):not(._rXd41iaM5t1x5IDLxCJ) {
+[data-testid="now-playing-bar"] :is(.main-nowPlayingBar-nowPlayingBar, .dhrE1Mg11rVzWEJ5Xy84) > :not(.main-nowPlayingBar-left):not(.main-nowPlayingBar-center):not(.main-nowPlayingBar-right):not(.GT3btISbKLXrhHILRLON):not(.Fv_NJY1uLWlqyJ8IKpAP):not(._rXd41iaM5t1x5IDLxCJ) {
   position: absolute;
 }
 
-[data-testid="now-playing-bar"] .GT3btISbKLXrhHILRLON {
+[data-testid="now-playing-bar"] :is(.main-nowPlayingBar-left, .GT3btISbKLXrhHILRLON) {
   grid-column: 1 !important;
   grid-row: 1 !important;
   width: 100% !important;
@@ -1124,7 +1125,7 @@ input:checked ~ .x-toggle-indicatorWrapper {
   padding-inline-start: 0 !important;
 }
 
-[data-testid="now-playing-bar"] .Fv_NJY1uLWlqyJ8IKpAP {
+[data-testid="now-playing-bar"] :is(.main-nowPlayingBar-center, .Fv_NJY1uLWlqyJ8IKpAP) {
   grid-column: 2 !important;
   grid-row: 1 !important;
   width: 100% !important;
@@ -1134,7 +1135,7 @@ input:checked ~ .x-toggle-indicatorWrapper {
   box-sizing: border-box;
 }
 
-[data-testid="now-playing-bar"] ._rXd41iaM5t1x5IDLxCJ {
+[data-testid="now-playing-bar"] :is(.main-nowPlayingBar-right, ._rXd41iaM5t1x5IDLxCJ) {
   grid-column: 3 !important;
   grid-row: 1 !important;
   width: 100% !important;
@@ -1142,12 +1143,13 @@ input:checked ~ .x-toggle-indicatorWrapper {
   justify-content: flex-end !important;
 }
 
-[data-testid="now-playing-bar"] .Wd77zsAyau4UGFnxn60b {
+[data-testid="now-playing-bar"] :is(.main-nowPlayingBar-extraControls, .Wd77zsAyau4UGFnxn60b) {
   gap: var(--am-npb-rgap, 0px) !important;
   min-width: 0 !important;
 }
 
 /* Compact cover art (40x40, concentric inside 60px pill) & snug track text/save spacing */
+[data-testid="now-playing-bar"] .main-nowPlayingWidget-coverArtContainer,
 [data-testid="now-playing-bar"] .KV63eJ1zGaIa5XagjJrQ,
 [data-testid="now-playing-bar"] [data-testid="cover-art-container"] {
   width: 40px !important;
@@ -1162,11 +1164,13 @@ input:checked ~ .x-toggle-indicatorWrapper {
   overflow: hidden !important;
 }
 
-/* Clamp Spotify's inner .uwwiIwtX2dHff_COFAk5 wrapper (inline style="width:56px;height:56px")
+/* Clamp Spotify's inner .cover-art / .uwwiIwtX2dHff_COFAk5 wrapper (inline style="width:56px;height:56px")
    to 40x40 as well so cover art scales cleanly instead of cropping to its top-left 40x40 corner */
 [data-testid="now-playing-bar"] .SUdUG_bozBM2CMHlJS5s,
 [data-testid="now-playing-bar"] .DgXq9u_UeQGVJSUpd_SZ,
 [data-testid="now-playing-bar"] [data-testid="CoverSlotCollapsed__container"],
+[data-testid="now-playing-bar"] .main-nowPlayingWidget-coverArtButton,
+[data-testid="now-playing-bar"] .main-nowPlayingWidget-coverArt,
 [data-testid="now-playing-bar"] [data-testid="cover-art-button"],
 [data-testid="now-playing-bar"] [data-testid="cover-art-button"] > div,
 [data-testid="now-playing-bar"] [data-testid="cover-art-button"] > div > div,
@@ -1185,6 +1189,8 @@ input:checked ~ .x-toggle-indicatorWrapper {
   box-shadow: none !important;
 }
 
+[data-testid="now-playing-bar"] .main-nowPlayingWidget-coverArtContainer img,
+[data-testid="now-playing-bar"] [data-testid="cover-art-container"] img,
 [data-testid="now-playing-bar"] .KV63eJ1zGaIa5XagjJrQ img,
 [data-testid="now-playing-bar"] [data-testid="cover-art-image"],
 [data-testid="now-playing-bar"] ._9dnH_kVhLhyIcNFOL2z {
@@ -1196,6 +1202,7 @@ input:checked ~ .x-toggle-indicatorWrapper {
   display: block;
 }
 
+[data-testid="now-playing-bar"] .main-trackInfo-container,
 [data-testid="now-playing-bar"] .Lbox8s5ddUwuftPuCGyx,
 [data-testid="now-playing-bar"] .lj3TAfw9jg229KsSHRhD {
   margin: 0 4px 0 0 !important;
@@ -1211,6 +1218,7 @@ input:checked ~ .x-toggle-indicatorWrapper {
   line-height: 1.25 !important;
 }
 
+[data-testid="now-playing-bar"] .main-nowPlayingWidget-actionButtonWrapper,
 [data-testid="now-playing-bar"] .mwEYM4RdKZPixpS8uzJf {
   gap: 6px !important;
   margin: 0 0 0 4px !important;
@@ -1218,12 +1226,15 @@ input:checked ~ .x-toggle-indicatorWrapper {
 }
 
 /* Transport row: tighter gap to progress bar so Play sits cleanly inside the pill with breathing room */
+[data-testid="now-playing-bar"] .player-controls__buttons,
 [data-testid="now-playing-bar"] .vuoiRt9fgNnPtLEiyZog {
   gap: 12px !important;
   margin-bottom: 4px !important;
   align-items: center !important;
 }
 
+[data-testid="now-playing-bar"] .player-controls__left,
+[data-testid="now-playing-bar"] .player-controls__right,
 [data-testid="now-playing-bar"] .DrJIZZWbvA4pKvYVywLD,
 [data-testid="now-playing-bar"] .Bvi4Chl0c9nYta36tPJg {
   gap: 6px !important;
@@ -1298,21 +1309,22 @@ input:checked ~ .x-toggle-indicatorWrapper {
 
 /* Toggleable right-side player buttons (controlled from #am-accent-picker in the top bar) */
 html.am-hide-btn-lyrics [data-testid="now-playing-bar"] [data-testid="lyrics-button"],
-html.am-hide-btn-lyrics [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="lyrics" i],
+html.am-hide-btn-lyrics [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-right, .main-nowPlayingBar-extraControls, ._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="lyrics" i],
 html.am-hide-btn-queue [data-testid="now-playing-bar"] [data-testid="control-button-queue"],
-html.am-hide-btn-queue [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label="Queue" i],
-html.am-hide-btn-connect [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-describedby="connect-message-nudge"],
-html.am-hide-btn-connect [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="connect" i],
+html.am-hide-btn-queue [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-right, .main-nowPlayingBar-extraControls, ._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label="Queue" i],
+html.am-hide-btn-connect [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-right, .main-nowPlayingBar-extraControls, ._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-describedby="connect-message-nudge"],
+html.am-hide-btn-connect [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-right, .main-nowPlayingBar-extraControls, ._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="connect" i],
 html.am-hide-btn-miniplayer [data-testid="now-playing-bar"] [data-testid="pip-toggle-button"],
-html.am-hide-btn-miniplayer [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="miniplayer" i],
+html.am-hide-btn-miniplayer [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-right, .main-nowPlayingBar-extraControls, ._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="miniplayer" i],
 html.am-hide-btn-fullscreen [data-testid="now-playing-bar"] [data-testid="fullscreen-mode-button"],
-html.am-hide-btn-fullscreen [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="full screen" i],
-html.am-hide-btn-fullscreen [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="fullscreen" i] {
+html.am-hide-btn-fullscreen [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-right, .main-nowPlayingBar-extraControls, ._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="full screen" i],
+html.am-hide-btn-fullscreen [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-right, .main-nowPlayingBar-extraControls, ._rXd41iaM5t1x5IDLxCJ, .BEh2IbR2tKjioQLL5kfY, .Wd77zsAyau4UGFnxn60b) button[aria-label*="fullscreen" i] {
   display: none !important;
 }
 
 /* Remove leftover flex: 0 125px dead gap inside volume-bar wrapper and match 28px button grid */
 [data-testid="now-playing-bar"] [data-testid="volume-bar"],
+[data-testid="now-playing-bar"] .volume-bar,
 [data-testid="now-playing-bar"] .dsl5x4j2QJRUvU2Fud50 {
   flex: 0 1 auto !important;
   width: auto !important;
@@ -1329,26 +1341,33 @@ html.am-hide-btn-fullscreen [data-testid="now-playing-bar"] :is(._rXd41iaM5t1x5I
   padding: 0 !important;
 }
 
+[data-testid="now-playing-bar"] .main-nowPlayingBar-volumeBar,
 [data-testid="now-playing-bar"] .cIju5NuqJbJYWCA1y_N8 {
   margin-right: 4px !important;
   gap: 2px;
 }
 
+html.am-hide-btn-fullscreen.am-hide-btn-miniplayer [data-testid="now-playing-bar"] .main-nowPlayingBar-volumeBar,
 html.am-hide-btn-fullscreen.am-hide-btn-miniplayer [data-testid="now-playing-bar"] .cIju5NuqJbJYWCA1y_N8 {
   margin-right: 0 !important;
 }
 
-[data-testid="now-playing-bar"] .f6qznX9ZxqApiZY21CjR:not(.BbvskFurY2ErUOMerplg) {
+[data-testid="now-playing-bar"] :is(.volume-bar__slider-container, .f6qznX9ZxqApiZY21CjR):not(.BbvskFurY2ErUOMerplg) {
   flex: 0 1 var(--am-vol-w, 74px);
   width: var(--am-vol-w, 74px) !important;
   min-width: 48px !important;
   transition: width 0.24s var(--am-ease), flex-basis 0.24s var(--am-ease);
 }
 
+[data-testid="now-playing-bar"] .playback-bar,
 [data-testid="now-playing-bar"] .DSUa8XQQdkK79aqNQWKv {
   --playback-bar-grid-gap: 6px !important;
 }
 
+[data-testid="now-playing-bar"] .playback-bar__progress-time-elapsed,
+[data-testid="now-playing-bar"] .main-playbackBarRemainingTime-container,
+[data-testid="now-playing-bar"] [data-testid="playback-position"],
+[data-testid="now-playing-bar"] [data-testid="playback-duration"],
 [data-testid="now-playing-bar"] .Ffws6AUxL3EjVpYbWveP,
 [data-testid="now-playing-bar"] .Y3QsUYA_lx_2_SlfrMDw {
   width: 32px !important;
@@ -1841,15 +1860,15 @@ html[data-am-aura].am-artist-immersive.am-has-cover .Root > div:first-child::bef
    global-nav-end (row 3 in Spotify 1.3.13's 4-row grid). Omit extra backdrop blur() here
    so Chromium doesn't edge-clamp a 144px blur kernel separately on each panel. */
 html.am-artist-immersive {
-  --am-glass-sidebar: rgba(18, 18, 22, 0.64);
-  --am-blur-sidebar: saturate(150%);
+  --am-glass-sidebar: rgba(31, 32, 34, 0.68);
+  --am-blur-sidebar: saturate(145%);
 }
 html[data-am-clarity="frosted"].am-artist-immersive {
-  --am-glass-sidebar: rgba(16, 16, 20, 0.84);
+  --am-glass-sidebar: rgba(28, 29, 32, 0.86);
   --am-blur-sidebar: saturate(115%);
 }
 html[data-am-clarity="clear"].am-artist-immersive {
-  --am-glass-sidebar: rgba(18, 18, 22, 0.44);
+  --am-glass-sidebar: rgba(31, 32, 34, 0.46);
   --am-blur-sidebar: saturate(165%);
 }
 
@@ -1928,7 +1947,7 @@ html.am-artist-immersive.am-main-scrolled #global-nav-bar::after {
 
 /* Keep the inner sticky "▶ Artist" bar frosted cleanly inside #main-view once scrolled */
 html.am-artist-immersive.am-main-scrolled .main-topBar-container::before {
-  background: rgba(20, 20, 24, 0.72) !important;
+  background: rgba(31, 32, 34, 0.72) !important;
   -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
   backdrop-filter: blur(28px) saturate(180%) !important;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
@@ -1976,9 +1995,9 @@ html.am-artist-immersive #main-view::before {
   pointer-events: none;
   background: linear-gradient(
     180deg,
-    rgba(18, 18, 22, 0.14) 0%,
-    rgba(20, 20, 24, 0.38) 44%,
-    rgba(16, 16, 20, 0.58) 100%
+    rgba(28, 29, 32, 0.14) 0%,
+    rgba(31, 32, 34, 0.38) 44%,
+    rgba(28, 29, 32, 0.58) 100%
   );
 }
 
@@ -2058,17 +2077,17 @@ html.am-artist-immersive #main-view main .encore-inverted-light-set {
 }
 
 html.am-artist-immersive .main-topBar-container::before {
-  background: rgba(22, 22, 26, 0.68) !important;
+  background: rgba(31, 32, 34, 0.68) !important;
 }
 
 /* Floating player bar adapts cleanly to the immersive Artist page (respecting Liquid/Frosted/Clear!) */
 html.am-artist-immersive [data-testid="now-playing-bar"] {
   --spice-text: #ffffff;
   --spice-rgb-text: 255, 255, 255;
-  --spice-main: #141418;
+  --spice-main: #1f2022;
   --text-base: #ffffff;
-  --text-subdued: rgba(255, 255, 255, 0.76);
-  --am-glass-capsule: rgba(30, 30, 38, 0.44);
+  --text-subdued: rgba(255, 255, 255, 0.78);
+  --am-glass-capsule: rgba(42, 43, 48, 0.48);
   --am-glass-edge-strong: rgba(255, 255, 255, 0.22);
   --am-rim: inset 0 0.75px 0 rgba(255, 255, 255, 0.30), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
   --am-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.02) 45%, transparent 100%);
@@ -2076,14 +2095,14 @@ html.am-artist-immersive [data-testid="now-playing-bar"] {
 }
 
 html[data-am-clarity="frosted"].am-artist-immersive [data-testid="now-playing-bar"] {
-  --am-glass-capsule: rgba(22, 22, 28, 0.84);
+  --am-glass-capsule: rgba(36, 37, 42, 0.86);
   --am-glass-edge-strong: rgba(255, 255, 255, 0.12);
   --am-rim: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
   --am-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, transparent 100%);
 }
 
 html[data-am-clarity="clear"].am-artist-immersive [data-testid="now-playing-bar"] {
-  --am-glass-capsule: rgba(18, 18, 24, 0.20);
+  --am-glass-capsule: rgba(30, 31, 36, 0.22);
   --am-glass-edge-strong: rgba(255, 255, 255, 0.30);
   --am-rim: inset 0 1px 0 rgba(255, 255, 255, 0.38), inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
   --am-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, transparent 50%);
@@ -2145,6 +2164,7 @@ main [style*="--background-color"] {
   color: rgba(255, 255, 255, 0.74);
 }
 
+#Desktop_PanelContainer_Id .main-nowPlayingView-headerContainer,
 #Desktop_PanelContainer_Id .LEPAKXEXZcomXesFvrZz,
 #Desktop_PanelContainer_Id .FrzNGNchJMrcjyiyhO1S {
   background: transparent !important;
@@ -2154,9 +2174,10 @@ main [style*="--background-color"] {
   transition: background-color 0.16s ease, border-color 0.16s ease;
 }
 
+.am-panel-scrolled #Desktop_PanelContainer_Id .main-nowPlayingView-headerContainer,
 .am-panel-scrolled #Desktop_PanelContainer_Id .LEPAKXEXZcomXesFvrZz,
 .am-panel-scrolled #Desktop_PanelContainer_Id .FrzNGNchJMrcjyiyhO1S,
-#Desktop_PanelContainer_Id .LEPAKXEXZcomXesFvrZz.HPlSLSUXsn_u97TzPzWy {
+#Desktop_PanelContainer_Id :is(.main-nowPlayingView-headerContainer, .LEPAKXEXZcomXesFvrZz).HPlSLSUXsn_u97TzPzWy {
   background: var(--am-glass-sidebar) !important;
   -webkit-backdrop-filter: blur(24px) saturate(160%) !important;
   backdrop-filter: blur(24px) saturate(160%) !important;

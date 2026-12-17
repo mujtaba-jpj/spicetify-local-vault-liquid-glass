@@ -567,21 +567,21 @@
   // ---------------------------------------------------------------------------
   const DARK = {
     text: "FFFFFF",
-    subtext: "A1A1A6",
-    main: "07070A",
-    "main-elevated": "1C1C20",
-    highlight: "2C2C32",
-    "highlight-elevated": "3A3A42",
-    sidebar: "121216",
-    player: "1C1C22",
-    card: "1A1A20",
+    subtext: "A6A6AC",
+    main: "1F2022",
+    "main-elevated": "28292D",
+    highlight: "323338",
+    "highlight-elevated": "3E3F46",
+    sidebar: "252629",
+    player: "28292D",
+    card: "26272B",
     shadow: "000000",
     "selected-row": "FFFFFF",
-    "button-disabled": "48484E",
-    "tab-active": "2C2C32",
-    notification: "2C2C32",
+    "button-disabled": "54545A",
+    "tab-active": "323338",
+    notification: "323338",
     "notification-error": "FF453A",
-    misc: "48484E",
+    misc: "54545A",
   };
 
   const LIGHT = {
