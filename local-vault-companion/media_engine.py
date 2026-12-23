@@ -8,17 +8,23 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from config import ART_CACHE_DIR, SPOTIFY_NATIVE_EXTENSIONS
+from config import ART_CACHE_DIR, AUDIO_EXTENSIONS, CONFIG_DIR, SPOTIFY_NATIVE_EXTENSIONS
+
+STAGING_DIR = CONFIG_DIR / "staging"
+_SAFE_STAGE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{4,48}$")
+MAX_IMPORT_FILE_BYTES = 500 * 1024 * 1024  # 500 MB per dropped audio file
 
 YT_DLP_BIN = shutil.which("yt-dlp") or "/opt/homebrew/bin/yt-dlp"
 FFMPEG_BIN = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
@@ -452,7 +458,7 @@ def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
             or (s.get("codec_name") or "").lower() in {"mjpeg", "png", "webp", "bmp"}
         )
         for s in streams
-    )
+    ) or get_custom_artwork_path(path).exists()
 
     stem = path.stem
     fallback_artist = "Unknown Artist"
@@ -479,10 +485,16 @@ def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
         else "Unknown Album"
     )
 
+    raw_artist_tag = tags_lower.get("artist") or ""
+    if raw_artist_tag.strip().lower() in {"unknown artist", "unknown"}:
+        raw_artist_tag = ""
+    raw_album_artist = tags_lower.get("album_artist") or tags_lower.get("albumartist") or ""
+    if raw_album_artist.strip().lower() in {"unknown artist", "unknown"}:
+        raw_album_artist = ""
     title = tags_lower.get("title") or fallback_title
-    artist = tags_lower.get("artist") or fallback_artist
+    artist = raw_artist_tag or raw_album_artist or fallback_artist
     album = tags_lower.get("album") or fallback_album
-    album_artist = tags_lower.get("album_artist") or tags_lower.get("albumartist") or artist
+    album_artist = raw_album_artist or artist
     genre = tags_lower.get("genre") or ""
     year_raw = tags_lower.get("date") or tags_lower.get("year") or tags_lower.get("tyer") or ""
     year_match = re.search(r"(\d{4})", year_raw)
@@ -530,19 +542,64 @@ def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
     }
 
 
+def get_custom_artwork_path(file_path: str | Path) -> Path:
+    """Sidecar artwork cache path for formats without attached_pic support (e.g. WAV/AIFF)."""
+    key = hashlib.sha1(str(Path(file_path).resolve()).encode("utf-8")).hexdigest()[:24]
+    return ART_CACHE_DIR / f"custom-{key}.jpg"
+
+
+def get_artist_portrait_path(artist_name: str) -> Path:
+    """Cached real portrait image path for a local artist."""
+    norm = re.sub(r"\s+", " ", (artist_name or "").strip().lower())
+    key = hashlib.sha1(norm.encode("utf-8")).hexdigest()[:20]
+    return ART_CACHE_DIR / f"artist-{key}.jpg"
+
+
+def save_artist_portrait(
+    artist_name: str,
+    artwork_url: str | None = None,
+    artwork_base64: str | None = None,
+    fallback_artwork_url: str | None = None,
+    reject_blank: bool = False,
+) -> Path | None:
+    """Download/decode and square-crop an artist portrait into ART_CACHE_DIR."""
+    art_file = _prepare_artwork_file(
+        artwork_url=artwork_url,
+        artwork_base64=artwork_base64,
+        fallback_artwork_url=fallback_artwork_url,
+    )
+    if not art_file:
+        return None
+    try:
+        # Auto-fetch guard: solid-color placeholders (e.g. Donda black square) compress to <18KB at q:v 2
+        if reject_blank and art_file.stat().st_size < 18000:
+            return None
+        ART_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        dest = get_artist_portrait_path(artist_name)
+        tmp = dest.with_suffix(".tmp.jpg")
+        shutil.copy2(art_file, tmp)
+        os.replace(tmp, dest)
+        return dest
+    finally:
+        art_file.unlink(missing_ok=True)
+
+
 def get_artwork_cache_path(track_id: str, mtime_ns: int) -> Path:
     key = hashlib.sha1(f"{track_id}:{mtime_ns}".encode()).hexdigest()[:20]
     return ART_CACHE_DIR / f"{key}.jpg"
 
 
 def extract_embedded_artwork(file_path: str | Path, track_id: str, mtime_ns: int) -> Path | None:
-    """Extract embedded cover art to cache JPEG, or return folder cover image if present."""
+    """Extract embedded cover art to cache JPEG, or return custom/folder cover image if present."""
     ART_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    path = Path(file_path)
+    custom_art = get_custom_artwork_path(path)
+    if custom_art.exists() and custom_art.stat().st_size > 0:
+        return custom_art
     cache_path = get_artwork_cache_path(track_id, mtime_ns)
     if cache_path.exists() and cache_path.stat().st_size > 0:
         return cache_path
 
-    path = Path(file_path)
     tmp_path = cache_path.with_suffix(".tmp.jpg")
     cmd = [
         FFMPEG_BIN,
@@ -575,28 +632,67 @@ def extract_embedded_artwork(file_path: str | Path, track_id: str, mtime_ns: int
     return None
 
 
-def _prepare_artwork_file(artwork_url: str | None = None, artwork_base64: str | None = None) -> Path | None:
-    """Download or decode artwork and normalize to a crisp square-cropped JPEG."""
+def _download_image_bytes(url: str) -> bytes | None:
+    import ssl
+    ctx = ssl.create_default_context()
+    ctx.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0)
+    parsed = urllib.parse.urlparse(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}/" if parsed.scheme and parsed.netloc else ""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        "Connection": "close",
+    }
+    if origin:
+        headers["Referer"] = origin
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=16, context=ctx) as resp:
+        data = resp.read()
+    return data if data and len(data) > 256 else None
+
+
+def _prepare_artwork_file(
+    artwork_url: str | None = None,
+    artwork_base64: str | None = None,
+    fallback_artwork_url: str | None = None,
+    artwork_path: str | Path | None = None,
+) -> Path | None:
+    """Download, decode, or read local artwork and normalize to a crisp square-cropped JPEG."""
     raw_tmp = None
+    owns_raw_tmp = False
     try:
-        if artwork_base64:
+        if artwork_path:
+            local_p = Path(artwork_path)
+            if not local_p.exists() or local_p.stat().st_size == 0:
+                return None
+            raw_tmp = local_p
+            owns_raw_tmp = False
+        elif artwork_base64:
             payload = artwork_base64.split(",", 1)[-1]
             data = base64.b64decode(payload)
             fd, raw_name = tempfile.mkstemp(suffix=".img")
             os.write(fd, data)
             os.close(fd)
             raw_tmp = Path(raw_name)
+            owns_raw_tmp = True
         elif artwork_url and artwork_url.startswith(("http://", "https://")):
-            req = urllib.request.Request(
-                artwork_url,
-                headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"},
-            )
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                data = resp.read()
+            data = None
+            for candidate_url in [artwork_url, fallback_artwork_url]:
+                if not candidate_url or not candidate_url.startswith(("http://", "https://")):
+                    continue
+                try:
+                    data = _download_image_bytes(candidate_url)
+                    if data:
+                        break
+                except Exception:
+                    continue
+            if not data:
+                return None
             fd, raw_name = tempfile.mkstemp(suffix=".img")
             os.write(fd, data)
             os.close(fd)
             raw_tmp = Path(raw_name)
+            owns_raw_tmp = True
         else:
             return None
 
@@ -627,8 +723,153 @@ def _prepare_artwork_file(artwork_url: str | None = None, artwork_base64: str | 
     except Exception:
         return None
     finally:
-        if raw_tmp:
+        if raw_tmp and owns_raw_tmp:
             raw_tmp.unlink(missing_ok=True)
+
+
+def _encode_synchsafe(n: int) -> bytes:
+    return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
+
+
+def _id3v23_text_frame(frame_id: str, text: str) -> bytes:
+    val = str(text or "").strip()
+    if not val:
+        return b""
+    # Encoding 0x01 = UTF-16 with BOM (universal Unicode support across Spotify, Finder, Apple Music, ffprobe)
+    payload = b"\x01" + val.encode("utf-16")
+    return frame_id.encode("ascii") + struct.pack(">I", len(payload)) + b"\x00\x00" + payload
+
+
+def _id3v23_apic_frame(jpeg_bytes: bytes) -> bytes:
+    if not jpeg_bytes:
+        return b""
+    # Encoding 0x00 (ISO-8859-1) + "image/jpeg\0" + picture type 0x03 (Front Cover) + empty description "\0"
+    payload = b"\x00image/jpeg\x00\x03\x00" + jpeg_bytes
+    return b"APIC" + struct.pack(">I", len(payload)) + b"\x00\x00" + payload
+
+
+def _build_id3v23_tag(tags: dict[str, Any], jpeg_bytes: bytes | None = None) -> bytes:
+    frames = bytearray()
+    frames += _id3v23_text_frame("TIT2", tags.get("title") or "")
+    frames += _id3v23_text_frame("TPE1", tags.get("artist") or "")
+    frames += _id3v23_text_frame("TALB", tags.get("album") or "")
+    frames += _id3v23_text_frame("TPE2", tags.get("album_artist") or "")
+    frames += _id3v23_text_frame("TCON", tags.get("genre") or "")
+    year_str = str(tags.get("year") or "").strip()
+    if year_str:
+        frames += _id3v23_text_frame("TYER", year_str[:4])
+    tnum = tags.get("track_number")
+    if tnum not in (None, "", 0, "0"):
+        frames += _id3v23_text_frame("TRCK", str(tnum))
+    dnum = tags.get("disc_number")
+    if dnum not in (None, "", 0, "0"):
+        frames += _id3v23_text_frame("TPOS", str(dnum))
+    if jpeg_bytes:
+        frames += _id3v23_apic_frame(jpeg_bytes)
+    return b"ID3\x03\x00\x00" + _encode_synchsafe(len(frames)) + bytes(frames)
+
+
+def _write_wav_id3v2_metadata(path: Path, tags: dict[str, Any], art_file: Path | None = None) -> bool:
+    """Losslessly write standard RIFF 'id3 ' chunk (ID3v2.3 tags + APIC JPEG cover art) to a WAV file.
+
+    Spotify, macOS Finder, Apple Music, and ffprobe all read ID3v2.3 APIC cover art natively
+    from a WAV file's RIFF 'id3 ' chunk without touching a single PCM audio sample.
+    """
+    fsize = path.stat().st_size
+    if fsize < 12 or fsize >= 0xFFFFFF00:
+        return False
+    with path.open("rb") as fh:
+        hdr = fh.read(12)
+    if hdr[:4] != b"RIFF" or hdr[8:12] != b"WAVE":
+        return False
+
+    # Merge new tags onto existing probed tags so partial tag updates (e.g. cover-only sync) preserve all fields
+    cur = probe_audio_file(path)
+    merged: dict[str, Any] = {
+        "title": cur.get("title") or "",
+        "artist": cur.get("artist") or "",
+        "album": cur.get("album") or "",
+        "album_artist": cur.get("album_artist") or "",
+        "genre": cur.get("genre") or "",
+        "year": cur.get("year") or "",
+        "track_number": cur.get("track_number") or 0,
+        "disc_number": cur.get("disc_number") or 0,
+    }
+    for k, v in (tags or {}).items():
+        if k in merged and v is not None:
+            merged[k] = v
+
+    # Resolve JPEG cover bytes: new art_file first, otherwise preserve any existing embedded/sidecar cover art
+    jpeg_bytes: bytes | None = None
+    if art_file and art_file.exists() and art_file.stat().st_size > 0:
+        jpeg_bytes = art_file.read_bytes()
+    else:
+        existing_art = extract_embedded_artwork(path, hashlib.sha1(str(path).encode()).hexdigest()[:16], cur.get("mtime_ns") or 0)
+        if existing_art and existing_art.exists() and existing_art.stat().st_size > 0:
+            jpeg_bytes = existing_art.read_bytes()
+
+    id3_blob = _build_id3v23_tag(merged, jpeg_bytes=jpeg_bytes)
+    id3_chunk = b"id3 " + struct.pack("<I", len(id3_blob)) + id3_blob + (b"\x00" if len(id3_blob) & 1 else b"")
+
+    # Stream-copy all non-metadata RIFF chunks bit-for-bit, dropping stale 'id3 '/'ID3 ' and 'LIST'/'INFO'
+    tmp_out = path.with_name(f".{path.stem}.lvtmp.wav")
+    try:
+        with path.open("rb") as src_f, tmp_out.open("wb") as dst_f:
+            dst_f.write(b"RIFF\x00\x00\x00\x00WAVE")
+            pos = 12
+            while pos + 8 <= fsize:
+                src_f.seek(pos)
+                ch_hdr = src_f.read(8)
+                if len(ch_hdr) < 8:
+                    break
+                cid, csize = struct.unpack("<4sI", ch_hdr)
+                padded_size = csize + (csize & 1)
+                next_pos = pos + 8 + padded_size
+                if next_pos > fsize:
+                    # Clamp truncated trailing chunk safely
+                    csize = max(0, fsize - (pos + 8))
+                    padded_size = csize
+                    next_pos = fsize
+
+                skip_chunk = False
+                if cid in (b"id3 ", b"ID3 "):
+                    skip_chunk = True
+                elif cid == b"LIST" and csize >= 4:
+                    list_type = src_f.read(4)
+                    if list_type == b"INFO":
+                        skip_chunk = True
+                    else:
+                        src_f.seek(pos + 8)
+
+                if not skip_chunk:
+                    dst_f.write(struct.pack("<4sI", cid, csize))
+                    remaining = csize
+                    while remaining > 0:
+                        buf = src_f.read(min(1024 * 1024, remaining))
+                        if not buf:
+                            break
+                        dst_f.write(buf)
+                        remaining -= len(buf)
+                    if csize & 1:
+                        dst_f.write(b"\x00")
+                pos = next_pos
+
+            dst_f.write(id3_chunk)
+            final_size = dst_f.tell()
+            if final_size >= 0xFFFFFFFF:
+                tmp_out.unlink(missing_ok=True)
+                return False
+            dst_f.seek(4)
+            dst_f.write(struct.pack("<I", final_size - 8))
+
+        os.replace(tmp_out, path)
+        # Clean up any old Local Vault sidecar cover now that real APIC is embedded inside the WAV
+        if jpeg_bytes:
+            get_custom_artwork_path(path).unlink(missing_ok=True)
+        return True
+    except Exception:
+        tmp_out.unlink(missing_ok=True)
+        return False
 
 
 def write_track_metadata(
@@ -636,17 +877,28 @@ def write_track_metadata(
     tags: dict[str, Any],
     artwork_url: str | None = None,
     artwork_base64: str | None = None,
+    fallback_artwork_url: str | None = None,
+    artwork_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Losslessly update metadata tags and/or cover art via ffmpeg stream copy."""
+    """Losslessly update metadata tags and/or cover art via ffmpeg stream copy (or native RIFF ID3v2 for WAV)."""
     path = Path(file_path)
     if not path.exists():
         raise FileNotFoundError(f"File not found: {path}")
 
     ext = path.suffix.lower()
-    art_file = _prepare_artwork_file(artwork_url=artwork_url, artwork_base64=artwork_base64)
+    art_file = _prepare_artwork_file(
+        artwork_url=artwork_url,
+        artwork_base64=artwork_base64,
+        fallback_artwork_url=fallback_artwork_url,
+        artwork_path=artwork_path,
+    )
     tmp_out = path.with_name(f".{path.stem}.lvtmp{ext}")
 
     try:
+        # Native RIFF 'id3 ' writer for WAV embeds real ID3v2.3 APIC cover art readable by Spotify & Finder!
+        if ext == ".wav" and _write_wav_id3v2_metadata(path, tags=tags, art_file=art_file):
+            return probe_audio_file(path)
+
         cmd = [FFMPEG_BIN, "-y", "-v", "error", "-i", str(path)]
 
         can_embed_art = ext in {".mp3", ".m4a", ".mp4", ".flac"}
@@ -681,6 +933,8 @@ def write_track_metadata(
 
         if ext in {".m4a", ".mp4"}:
             cmd += ["-movflags", "+faststart"]
+        elif ext == ".wav":
+            cmd += ["-write_id3v2", "1"]
 
         cmd.append(str(tmp_out))
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -688,6 +942,15 @@ def write_track_metadata(
             raise RuntimeError(f"Metadata update failed: {proc.stderr.strip()}")
 
         os.replace(tmp_out, path)
+
+        # Persist custom square cover art for formats without embedded pic support (e.g. WAV/AIFF)
+        custom_art = get_custom_artwork_path(path)
+        if art_file and not can_embed_art:
+            ART_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(art_file, custom_art)
+        elif art_file and can_embed_art and custom_art.exists():
+            custom_art.unlink(missing_ok=True)
+
         return probe_audio_file(path)
     finally:
         tmp_out.unlink(missing_ok=True)
@@ -715,16 +978,20 @@ def convert_audio_file(
     if dst.exists():
         dst = src.with_name(f"{src.stem} ({fmt.upper()}).{fmt}")
 
-    # Probe whether src has attached artwork
+    # Probe whether src has attached artwork or a Local Vault custom cover (for WAV/AIFF)
     info = probe_audio_file(src)
+    custom_art = get_custom_artwork_path(src)
+    has_custom = custom_art.exists() and custom_art.stat().st_size > 0
     has_art = info.get("has_artwork", False)
-    embed_art = has_art and fmt in {"m4a", "mp3", "flac"}
+    can_dst_art = fmt in {"m4a", "mp3", "flac"}
 
-    cmd = [FFMPEG_BIN, "-y", "-v", "error", "-i", str(src), "-map", "0:a"]
-    if embed_art:
-        cmd += ["-map", "0:v:0", "-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]
+    cmd = [FFMPEG_BIN, "-y", "-v", "error", "-i", str(src)]
+    if can_dst_art and has_custom:
+        cmd += ["-i", str(custom_art), "-map", "0:a", "-map", "1:v", "-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]
+    elif can_dst_art and has_art:
+        cmd += ["-map", "0:a", "-map", "0:v:0", "-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]
     else:
-        cmd += ["-vn"]
+        cmd += ["-map", "0:a", "-vn"]
 
     if fmt == "mp3":
         cmd += ["-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3"]
@@ -745,6 +1012,270 @@ def convert_audio_file(
         src.unlink(missing_ok=True)
 
     return dst
+
+
+# ---------------------------------------------------------------------------
+# Local Audio File Drag-and-Drop Staging & Import
+# ---------------------------------------------------------------------------
+
+def cleanup_stale_staging(max_age_seconds: int = 6 * 3600) -> None:
+    """Remove abandoned upload staging folders older than max_age_seconds."""
+    if not STAGING_DIR.exists():
+        return
+    cutoff = time.time() - max_age_seconds
+    try:
+        for child in STAGING_DIR.iterdir():
+            if not child.is_dir():
+                continue
+            try:
+                if child.stat().st_mtime < cutoff:
+                    shutil.rmtree(child, ignore_errors=True)
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+
+def stage_uploaded_audio(
+    raw_stream: Any,
+    content_length: int,
+    filename: str,
+    batch_id: str | None = None,
+    rel_path: str = "",
+) -> dict[str, Any]:
+    """Stream an uploaded local audio file into staging, probe its tags/quality, and extract art preview."""
+    cleanup_stale_staging()
+
+    if content_length <= 0:
+        raise ValueError("Empty audio file")
+    if content_length > MAX_IMPORT_FILE_BYTES:
+        raise ValueError(f"File too large (max {MAX_IMPORT_FILE_BYTES // (1024 * 1024)} MB)")
+
+    orig_name = Path(filename or "").name.strip()
+    if not orig_name:
+        raise ValueError("Missing filename")
+    ext = Path(orig_name).suffix.lower()
+    if ext not in AUDIO_EXTENSIONS:
+        raise ValueError(f"Unsupported audio format '{ext or 'unknown'}'")
+
+    if batch_id and _SAFE_STAGE_ID_RE.match(batch_id):
+        bid = batch_id
+    else:
+        bid = uuid.uuid4().hex[:14]
+    stage_id = uuid.uuid4().hex[:12]
+
+    stage_dir = STAGING_DIR / bid / stage_id
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = f"{sanitize_filename(Path(orig_name).stem, max_len=140)}{ext}"
+    saved_path = stage_dir / safe_name
+
+    remaining = content_length
+    try:
+        with saved_path.open("wb") as fh:
+            while remaining > 0:
+                chunk = raw_stream.read(min(65536, remaining))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                remaining -= len(chunk)
+        if not saved_path.exists() or saved_path.stat().st_size == 0:
+            raise ValueError("Uploaded file was empty")
+
+        probed = probe_audio_file(saved_path)
+
+        # Never let the internal staging directory ID leak in as a fallback album name
+        if (probed.get("album") or "").strip() == stage_id:
+            probed["album"] = "Unknown Album"
+
+        # If dropped from a folder (e.g. "Yandhi/01 Track.wav") and album tag is empty, infer album from parent folder
+        clean_rel = (rel_path or "").strip().replace("\\", "/").strip("/")
+        if clean_rel and "/" in clean_rel:
+            parts = [p for p in clean_rel.split("/") if p]
+            if len(parts) >= 2:
+                parent_name = parts[-2].strip()
+                if re.match(r"^(?:disc|cd|disk)\s*\d+$", parent_name, re.IGNORECASE) and len(parts) >= 3:
+                    parent_name = parts[-3].strip()
+                cur_alb = (probed.get("album") or "").strip().lower()
+                if parent_name and cur_alb in {"", "unknown album"}:
+                    probed["album"] = parent_name
+
+        # Extract embedded artwork preview directly inside the staging directory
+        artwork_url = None
+        if probed.get("has_artwork"):
+            art_out = stage_dir / "art.jpg"
+            cmd = [
+                FFMPEG_BIN,
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                str(saved_path),
+                "-an",
+                "-vframes",
+                "1",
+                "-vf",
+                "scale='min(600,iw)':-2",
+                "-q:v",
+                "3",
+                str(art_out),
+            ]
+            proc = subprocess.run(cmd, capture_output=True, timeout=15)
+            if proc.returncode == 0 and art_out.exists() and art_out.stat().st_size > 0:
+                artwork_url = f"/api/import/artwork/{bid}/{stage_id}"
+            else:
+                art_out.unlink(missing_ok=True)
+
+        meta = {
+            "batch_id": bid,
+            "stage_id": stage_id,
+            "original_filename": orig_name,
+            "rel_path": clean_rel,
+            "saved_path": str(saved_path),
+            "probed": probed,
+            "artwork_url": artwork_url,
+        }
+        (stage_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+        return {
+            "batch_id": bid,
+            "stage_id": stage_id,
+            "original_filename": orig_name,
+            "rel_path": clean_rel,
+            "artwork_url": artwork_url,
+            **probed,
+        }
+    except Exception:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        raise
+
+
+def get_staged_artwork(batch_id: str, stage_id: str) -> Path | None:
+    if not (_SAFE_STAGE_ID_RE.match(batch_id or "") and _SAFE_STAGE_ID_RE.match(stage_id or "")):
+        return None
+    art_path = STAGING_DIR / batch_id / stage_id / "art.jpg"
+    return art_path if art_path.exists() and art_path.stat().st_size > 0 else None
+
+
+def load_staged_item(batch_id: str, stage_id: str) -> dict[str, Any] | None:
+    if not (_SAFE_STAGE_ID_RE.match(batch_id or "") and _SAFE_STAGE_ID_RE.match(stage_id or "")):
+        return None
+    meta_path = STAGING_DIR / batch_id / stage_id / "meta.json"
+    if not meta_path.exists():
+        return None
+    try:
+        return json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def delete_staging_batch(batch_id: str) -> bool:
+    if not _SAFE_STAGE_ID_RE.match(batch_id or ""):
+        return False
+    target = STAGING_DIR / batch_id
+    if target.exists() and target.is_dir():
+        shutil.rmtree(target, ignore_errors=True)
+        return True
+    return False
+
+
+def _unique_dest_path(dest_dir: Path, stem: str, ext: str) -> Path:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    candidate = dest_dir / f"{stem}{ext}"
+    counter = 2
+    while candidate.exists():
+        candidate = dest_dir / f"{stem} ({counter}){ext}"
+        counter += 1
+    return candidate
+
+
+def import_staged_file(
+    saved_path: Path,
+    orig_probed: dict[str, Any],
+    dest_dir: Path,
+    format_choice: str = "keep_original",
+    tags: dict[str, Any] | None = None,
+    artwork_url: str | None = None,
+    artwork_base64: str | None = None,
+    fallback_artwork_url: str | None = None,
+    artwork_path: str | Path | None = None,
+) -> list[Path]:
+    """Commit a staged audio file to dest_dir with optional conversion, tags, and cover artwork."""
+    if not saved_path.exists():
+        raise FileNotFoundError("Staged audio file no longer exists")
+
+    tags = dict(tags or {})
+    src_ext = saved_path.suffix.lower()
+    fmt = (format_choice or "keep_original").strip().lower()
+    if fmt not in {"keep_original", "m4a", "mp3", "keep_and_m4a"}:
+        fmt = "keep_original"
+
+    title_str = sanitize_filename(tags.get("title") or orig_probed.get("title") or saved_path.stem)
+    tnum = tags.get("track_number")
+    if tnum in (None, "", 0, "0"):
+        tnum = orig_probed.get("track_number") or 0
+    try:
+        tnum_int = int(tnum or 0)
+    except (TypeError, ValueError):
+        tnum_int = 0
+    base_stem = f"{tnum_int:02d} - {title_str}" if tnum_int > 0 else title_str
+
+    # Check whether user changed any tag or supplied custom artwork
+    tag_fields = ("title", "artist", "album", "album_artist", "year", "genre", "track_number", "disc_number")
+    tags_changed = False
+    for k in tag_fields:
+        if k not in tags or tags[k] is None:
+            continue
+        new_val = str(tags[k]).strip()
+        old_val = str(orig_probed.get(k) or "").strip()
+        if k in ("track_number", "disc_number") and new_val in ("", "0") and old_val in ("", "0"):
+            continue
+        if new_val != old_val:
+            tags_changed = True
+            break
+    has_new_art = bool((artwork_url or "").strip() or (artwork_base64 or "").strip() or artwork_path)
+    needs_meta_write = tags_changed or has_new_art
+
+    created: list[Path] = []
+
+    if fmt in ("keep_original", "keep_and_m4a") or (fmt == "m4a" and src_ext in {".m4a", ".mp4"}) or (fmt == "mp3" and src_ext == ".mp3"):
+        dst_orig = _unique_dest_path(dest_dir, base_stem, src_ext)
+        shutil.copy2(str(saved_path), str(dst_orig))
+        if needs_meta_write:
+            write_track_metadata(
+                dst_orig,
+                tags=tags,
+                artwork_url=artwork_url,
+                artwork_base64=artwork_base64,
+                fallback_artwork_url=fallback_artwork_url,
+                artwork_path=artwork_path,
+            )
+        created.append(dst_orig)
+
+        if fmt == "keep_and_m4a" and src_ext not in SPOTIFY_NATIVE_EXTENSIONS:
+            m4a_path = convert_audio_file(dst_orig, "m4a", keep_original=True)
+            created.append(m4a_path)
+    else:
+        # Convert directly to target Spotify-native format (m4a or mp3) without keeping source copy
+        tmp_conv_src = saved_path
+        converted = convert_audio_file(tmp_conv_src, fmt, keep_original=True)
+        try:
+            dst_conv = _unique_dest_path(dest_dir, base_stem, f".{fmt}")
+            shutil.move(str(converted), str(dst_conv))
+        finally:
+            if converted.exists():
+                converted.unlink(missing_ok=True)
+        if needs_meta_write:
+            write_track_metadata(
+                dst_conv,
+                tags=tags,
+                artwork_url=artwork_url,
+                artwork_base64=artwork_base64,
+                fallback_artwork_url=fallback_artwork_url,
+                artwork_path=artwork_path,
+            )
+        created.append(dst_conv)
+
+    return created
 
 
 # ---------------------------------------------------------------------------
@@ -878,6 +1409,32 @@ class DownloadManager:
                 self._order.remove(job_id)
             return True
 
+    def retry(self, job_id: str, cfg: dict[str, Any]) -> DownloadJob:
+        with self._lock:
+            old = self._jobs.get(job_id)
+            if not old:
+                raise FileNotFoundError("Download job not found")
+            payload = {
+                "url": old.url,
+                "format_choice": old.format_choice,
+                "title": old.title,
+                "artist": old.artist,
+                "album": old.album,
+                "album_artist": old.album_artist,
+                "year": old.year,
+                "genre": old.genre,
+                "track_number": old.track_number,
+                "thumbnail": old.thumbnail,
+                "target_dir": old.target_dir or cfg["download_dir"],
+                "organize_by_artist_album": old.organize_by_artist_album,
+                "embed_artwork": old.embed_artwork,
+                "embed_metadata": old.embed_metadata,
+            }
+            self._jobs.pop(job_id, None)
+            if job_id in self._order:
+                self._order.remove(job_id)
+        return self.enqueue(payload, cfg)
+
     def _resolve_output_dir(self, job: DownloadJob) -> Path:
         base = Path(job.target_dir).expanduser()
         if job.organize_by_artist_album:
@@ -908,11 +1465,17 @@ class DownloadManager:
                 job.progress = 2.0
 
                 out_template = str(tmp_dir / "track.%(ext)s")
-                cmd = [
+                base_cmd = [
                     YT_DLP_BIN,
                     "--newline",
                     "--no-playlist",
                     "--no-warnings",
+                    "--retries",
+                    "3",
+                    "--fragment-retries",
+                    "3",
+                    "--retry-sleep",
+                    "http:2",
                     "--ffmpeg-location",
                     str(Path(FFMPEG_BIN).parent),
                     "--progress-template",
@@ -922,71 +1485,133 @@ class DownloadManager:
                 ]
 
                 fmt_choice = job.format_choice
+                fmt_args: list[str]
                 if fmt_choice == "best_spotify":
                     # Prefer high-quality native m4a/mp3 if available, otherwise transcode best audio to m4a
-                    cmd += ["-f", "bestaudio[ext=m4a][abr>=192]/bestaudio[ext=mp3][abr>=256]/bestaudio/best"]
-                    cmd += ["-x", "--audio-format", "m4a", "--audio-quality", "0"]
+                    fmt_args = [
+                        "-f",
+                        "bestaudio[ext=m4a][abr>=192]/bestaudio[ext=mp3][abr>=256]/bestaudio/best",
+                        "-x",
+                        "--audio-format",
+                        "m4a",
+                        "--audio-quality",
+                        "0",
+                    ]
                 elif fmt_choice == "best_raw":
-                    cmd += ["-f", "bestaudio/best", "-x", "--audio-format", "best", "--audio-quality", "0"]
+                    fmt_args = ["-f", "bestaudio/best", "-x", "--audio-format", "best", "--audio-quality", "0"]
                 elif fmt_choice == "mp3":
-                    cmd += ["-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "320K"]
+                    fmt_args = ["-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "320K"]
                 elif fmt_choice == "m4a":
-                    cmd += ["-f", "bestaudio[ext=m4a]/bestaudio/best", "-x", "--audio-format", "m4a", "--audio-quality", "0"]
+                    fmt_args = ["-f", "bestaudio[ext=m4a]/bestaudio/best", "-x", "--audio-format", "m4a", "--audio-quality", "0"]
                 elif fmt_choice == "wav":
-                    cmd += ["-f", "bestaudio/best", "-x", "--audio-format", "wav", "--audio-quality", "0"]
+                    fmt_args = ["-f", "bestaudio/best", "-x", "--audio-format", "wav", "--audio-quality", "0"]
                 elif fmt_choice == "flac":
-                    cmd += ["-f", "bestaudio/best", "-x", "--audio-format", "flac", "--audio-quality", "0"]
+                    fmt_args = ["-f", "bestaudio/best", "-x", "--audio-format", "flac", "--audio-quality", "0"]
                 else:
-                    cmd += ["-f", "bestaudio/best", "-x", "--audio-format", "m4a", "--audio-quality", "0"]
+                    fmt_args = ["-f", "bestaudio/best", "-x", "--audio-format", "m4a", "--audio-quality", "0"]
 
-                cmd.append(job.url)
+                is_youtube = any(d in job.url.lower() for d in ("youtube.com", "youtu.be", "music.youtube.com"))
+                attempts: list[tuple[str, list[str]]] = [
+                    ("Downloading…", [*base_cmd, *fmt_args, job.url]),
+                ]
+                if is_youtube:
+                    # Automatic self-healing fallbacks if YouTube returns HTTP 403 / IPv6 CDN rejection / SABR format error
+                    attempts.append(
+                        (
+                            "Retrying stream (IPv4 fallback)…",
+                            [*base_cmd, "--force-ipv4", *fmt_args, job.url],
+                        )
+                    )
+                    fallback_fmt = list(fmt_args)
+                    if "-f" in fallback_fmt:
+                        fi = fallback_fmt.index("-f")
+                        fallback_fmt[fi + 1] = "bestaudio/best"
+                    attempts.append(
+                        (
+                            "Retrying with alternate YouTube client…",
+                            [
+                                *base_cmd,
+                                "--force-ipv4",
+                                "--extractor-args",
+                                "youtube:player_client=tv,web_safari,mweb",
+                                *fallback_fmt,
+                                job.url,
+                            ],
+                        )
+                    )
 
-                proc = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                )
-                job._process = proc
-
-                last_lines: list[str] = []
-                assert proc.stdout is not None
-                for raw_line in proc.stdout:
+                last_err = "yt-dlp failed"
+                succeeded = False
+                for att_idx, (att_msg, cmd) in enumerate(attempts):
                     if job._cancelled:
                         break
-                    line = raw_line.strip()
-                    if not line:
-                        continue
-                    last_lines.append(line)
-                    if len(last_lines) > 15:
-                        last_lines.pop(0)
+                    if att_idx > 0:
+                        # Clean any partial files before retrying
+                        for p in tmp_dir.iterdir():
+                            try:
+                                if p.is_file():
+                                    p.unlink()
+                            except OSError:
+                                pass
+                        job.status = "downloading"
+                        job.progress = 3.0
+                        job.message = att_msg
 
-                    if line.startswith("LVPROG:"):
-                        parts = line[7:].split("|")
-                        if parts:
-                            pct_match = re.search(r"([\d.]+)", parts[0])
-                            if pct_match:
-                                # Scale download progress 2% -> 82%
-                                job.progress = min(82.0, 2.0 + float(pct_match.group(1)) * 0.8)
-                        if len(parts) > 1:
-                            job.speed = parts[1].strip()
-                        if len(parts) > 2:
-                            job.eta = parts[2].strip()
-                        job.message = f"Downloading… {job.speed}".strip()
-                    elif "[ExtractAudio]" in line or "[ffmpeg]" in line or "Converting" in line:
-                        job.status = "processing"
-                        job.progress = max(job.progress, 86.0)
-                        job.message = "Converting & packaging audio…"
+                    proc = subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        bufsize=1,
+                    )
+                    job._process = proc
 
-                rc = proc.wait()
-                if job._cancelled:
-                    job.status = "cancelled"
-                    job.message = "Cancelled"
-                    return
-                if rc != 0:
-                    err_msg = next((l for l in reversed(last_lines) if "ERROR" in l), last_lines[-1] if last_lines else "yt-dlp failed")
-                    raise RuntimeError(err_msg)
+                    last_lines: list[str] = []
+                    assert proc.stdout is not None
+                    for raw_line in proc.stdout:
+                        if job._cancelled:
+                            break
+                        line = raw_line.strip()
+                        if not line:
+                            continue
+                        last_lines.append(line)
+                        if len(last_lines) > 15:
+                            last_lines.pop(0)
+
+                        if line.startswith("LVPROG:"):
+                            parts = line[7:].split("|")
+                            if parts:
+                                pct_match = re.search(r"([\d.]+)", parts[0])
+                                if pct_match:
+                                    # Scale download progress 2% -> 82%
+                                    job.progress = min(82.0, 2.0 + float(pct_match.group(1)) * 0.8)
+                            if len(parts) > 1:
+                                job.speed = parts[1].strip()
+                            if len(parts) > 2:
+                                job.eta = parts[2].strip()
+                            job.message = f"Downloading… {job.speed}".strip()
+                        elif "[ExtractAudio]" in line or "[ffmpeg]" in line or "Converting" in line:
+                            job.status = "processing"
+                            job.progress = max(job.progress, 86.0)
+                            job.message = "Converting & packaging audio…"
+
+                    rc = proc.wait()
+                    if job._cancelled:
+                        job.status = "cancelled"
+                        job.message = "Cancelled"
+                        return
+                    if rc == 0:
+                        succeeded = True
+                        break
+
+                    last_err = next((l for l in reversed(last_lines) if "ERROR" in l), last_lines[-1] if last_lines else "yt-dlp failed")
+                    low_err = last_err.lower()
+                    retryable = any(tok in low_err for tok in ("403", "forbidden", "requested format", "fragment", "timed out", "reset by peer", "eof"))
+                    if not retryable:
+                        break
+
+                if not succeeded:
+                    raise RuntimeError(last_err)
 
                 # Locate downloaded audio file
                 files = [p for p in tmp_dir.iterdir() if p.is_file() and not p.name.endswith((".part", ".ytdl", ".webp", ".jpg", ".png"))]

@@ -61,26 +61,114 @@
       "#global-nav-bar #lv-search-browse-btn.active:hover {",
       "  color: var(--am-accent, var(--spice-button, #fa2d48)) !important;",
       "}",
-      "#lv-tooltip-popper {",
-      "  pointer-events: none;",
+      "#lv-nav-tooltip {",
+      "  position: fixed !important;",
+      "  z-index: 99999 !important;",
+      "  pointer-events: none !important;",
+      "  display: inline-flex !important;",
+      "  align-items: center !important;",
+      "  justify-content: center !important;",
+      "  padding: 5px 10px !important;",
+      "  margin: 0 !important;",
+      "  font-family: var(--am-font, -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif) !important;",
+      "  font-size: 12px !important;",
+      "  font-weight: 500 !important;",
+      "  line-height: 1.3 !important;",
+      "  letter-spacing: -0.005em !important;",
+      "  white-space: nowrap !important;",
+      "  border-radius: var(--am-radius-s, 8px) !important;",
+      "  background-color: var(--am-glass-sheet, var(--spice-card, #1c1c20)) !important;",
+      "  background-image: var(--am-sheen, none) !important;",
+      "  -webkit-backdrop-filter: var(--am-blur-sheet, blur(24px)) !important;",
+      "  backdrop-filter: var(--am-blur-sheet, blur(24px)) !important;",
+      "  border: 1px solid var(--am-glass-edge-strong, rgba(128, 128, 128, 0.2)) !important;",
+      "  box-shadow: var(--am-rim, none), var(--am-shadow-ctl, 0 4px 14px rgba(0, 0, 0, 0.16)) !important;",
+      "  color: var(--spice-text, currentColor) !important;",
+      "  transform: translate(-50%, 0) !important;",
+      "  opacity: 0;",
+      "  visibility: hidden;",
+      "  transition: opacity 0.14s ease, visibility 0.14s ease;",
       "}",
-      "#lv-tooltip-popper .lv-tooltip {",
-      "  display: inline-block;",
-      "  padding: 5px 10px;",
-      "  font-family: var(--am-font, -apple-system, BlinkMacSystemFont, sans-serif);",
-      "  font-size: 12px;",
-      "  font-weight: 500;",
-      "  line-height: 1.3;",
-      "  letter-spacing: -0.005em;",
-      "  white-space: nowrap;",
-      "  border-radius: var(--am-radius-s, 8px);",
-      "  background-color: var(--am-glass-sheet, var(--spice-card, #1c1c20));",
-      "  background-image: var(--am-sheen, none);",
-      "  -webkit-backdrop-filter: var(--am-blur-sheet, blur(24px));",
-      "  backdrop-filter: var(--am-blur-sheet, blur(24px));",
-      "  border: 1px solid var(--am-glass-edge-strong, rgba(128, 128, 128, 0.2));",
-      "  box-shadow: var(--am-rim, none), var(--am-shadow-ctl, 0 4px 14px rgba(0, 0, 0, 0.16));",
+      "#lv-nav-tooltip.visible {",
+      "  opacity: 1 !important;",
+      "  visibility: visible !important;",
+      "}",
+      "/* Make local file artist names clickable anywhere in Spotify (Now Playing bar, Right Panel & Playlists) */",
+      'html.lv-playing-local .main-trackInfo-artists,',
+      'html.lv-playing-local .main-trackInfo-artists span:not(:has(a)),',
+      'html.lv-playing-local .xWxKc65wzdsgLlhxW_rT:not(:has(a)),',
+      'html.lv-playing-local .xWxKc65wzdsgLlhxW_rT:not(:has(a)) span,',
+      'html.lv-playing-local [data-lv-right-artist="1"],',
+      'html.lv-playing-local [data-testid="context-item-info-second-row"],',
+      'html.lv-playing-local [data-testid="context-item-info-second-row"] span:not(:has(a)),',
+      'html.lv-playing-local [data-testid="now-playing-widget-v2-byline"],',
+      'html.lv-playing-local [data-testid="now-playing-widget-v2-byline"] span:not(:has(a)) {',
+      "  cursor: pointer !important;",
+      "  transition: color 0.14s ease;",
+      "}",
+      'html.lv-playing-local .main-trackInfo-artists:hover,',
+      'html.lv-playing-local .xWxKc65wzdsgLlhxW_rT:not(:has(a)):hover,',
+      'html.lv-playing-local .xWxKc65wzdsgLlhxW_rT:not(:has(a)):hover span,',
+      'html.lv-playing-local [data-lv-right-artist="1"]:hover,',
+      'html.lv-playing-local [data-testid="context-item-info-second-row"]:hover,',
+      'html.lv-playing-local [data-testid="now-playing-widget-v2-byline"]:hover {',
+      "  text-decoration: underline !important;",
+      "  color: var(--spice-text, currentColor) !important;",
+      "}",
+      '.main-trackList-trackListRow:not(:has(a[href*="/artist/"])):not(:has(a[href*="/track/"])) .main-trackList-rowSubTitle,',
+      '.main-trackList-trackListRow:not(:has(a[href*="/artist/"])):not(:has(a[href*="/track/"])) [aria-colindex="3"] span {',
+      "  cursor: pointer !important;",
+      "}",
+      '.main-trackList-trackListRow:not(:has(a[href*="/artist/"])):not(:has(a[href*="/track/"])) .main-trackList-rowSubTitle:hover,',
+      '.main-trackList-trackListRow:not(:has(a[href*="/artist/"])):not(:has(a[href*="/track/"])) [aria-colindex="3"] span:hover {',
+      "  text-decoration: underline !important;",
+      "  color: var(--spice-text, currentColor) !important;",
+      "}",
+      "#lv-artist-chooser {",
+      "  position: fixed !important;",
+      "  z-index: 99999 !important;",
+      "  min-width: 184px;",
+      "  max-width: 260px;",
+      "  padding: 5px !important;",
+      "  border-radius: 13px !important;",
+      "  background-color: var(--am-glass-sheet, var(--spice-card, #1c1c20)) !important;",
+      "  background-image: var(--am-sheen, none) !important;",
+      "  -webkit-backdrop-filter: var(--am-blur-sheet, blur(26px)) !important;",
+      "  backdrop-filter: var(--am-blur-sheet, blur(26px)) !important;",
+      "  border: 1px solid var(--am-glass-edge-strong, rgba(128, 128, 128, 0.24)) !important;",
+      "  box-shadow: var(--am-rim, none), 0 14px 36px rgba(0, 0, 0, 0.28) !important;",
+      "  color: var(--spice-text, currentColor) !important;",
+      "  font-family: var(--am-font, -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif) !important;",
+      "  display: flex;",
+      "  flex-direction: column;",
+      "  gap: 2px;",
+      "}",
+      "#lv-artist-chooser .lv-ac-head {",
+      "  padding: 4px 9px 5px;",
+      "  font-size: 10.5px;",
+      "  font-weight: 600;",
+      "  text-transform: uppercase;",
+      "  letter-spacing: 0.05em;",
+      "  color: var(--spice-subtext, rgba(128, 128, 128, 0.8));",
+      "}",
+      "#lv-artist-chooser .lv-ac-item {",
+      "  display: flex;",
+      "  align-items: center;",
+      "  gap: 8px;",
+      "  width: 100%;",
+      "  padding: 7px 10px;",
+      "  border: 0;",
+      "  border-radius: 8px;",
+      "  background: transparent;",
       "  color: var(--spice-text, currentColor);",
+      "  font-size: 13px;",
+      "  font-weight: 500;",
+      "  text-align: left;",
+      "  cursor: pointer;",
+      "  transition: background 0.12s ease;",
+      "}",
+      "#lv-artist-chooser .lv-ac-item:hover {",
+      "  background: rgba(var(--spice-rgb-text, 128, 128, 128), 0.1);",
       "}",
     ].join("\n");
     document.head.appendChild(style);
@@ -112,7 +200,40 @@
 
   let lvNavWrap = null;
   let lvNavBtn = null;
-  let lvNavTip = null;
+  let lvNavTipEl = null;
+  let lvNavTipTimer = 0;
+
+  function hideNavTooltip() {
+    if (lvNavTipTimer) {
+      clearTimeout(lvNavTipTimer);
+      lvNavTipTimer = 0;
+    }
+    if (lvNavTipEl) {
+      lvNavTipEl.classList.remove("visible");
+    }
+  }
+
+  function scheduleNavTooltip(anchor) {
+    hideNavTooltip();
+    lvNavTipTimer = setTimeout(() => {
+      lvNavTipTimer = 0;
+      if (!anchor || !anchor.isConnected) return;
+      if (!lvNavTipEl) {
+        lvNavTipEl = document.createElement("div");
+        lvNavTipEl.id = "lv-nav-tooltip";
+        lvNavTipEl.setAttribute("role", "tooltip");
+        lvNavTipEl.textContent = "Local Vault";
+        document.body.appendChild(lvNavTipEl);
+      }
+      const r = anchor.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return;
+      lvNavTipEl.style.left = `${Math.round(r.left + r.width / 2)}px`;
+      lvNavTipEl.style.top = `${Math.round(r.bottom + 8)}px`;
+      lvNavTipEl.classList.add("visible");
+    }, 220);
+  }
+
+  const lvNavTip = { hide: hideNavTooltip };
 
   function syncActiveState() {
     const path = Spicetify.Platform.History.location?.pathname || "";
@@ -178,36 +299,22 @@
       lvNavBtn.id = "lv-search-browse-btn";
       lvNavBtn.type = "button";
       lvNavBtn.setAttribute("aria-label", "Local Vault");
-      lvNavBtn.addEventListener("mousedown", (e) => e.preventDefault());
+      lvNavBtn.addEventListener("mouseenter", () => scheduleNavTooltip(lvNavBtn));
+      lvNavBtn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        hideNavTooltip();
+      });
+      lvNavBtn.addEventListener("mouseleave", hideNavTooltip);
+      lvNavBtn.addEventListener("blur", hideNavTooltip);
       lvNavBtn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        lvNavTip?.hide?.();
+        hideNavTooltip();
         const path = Spicetify.Platform.History.location?.pathname || "";
         if (!path.startsWith("/local-vault")) {
           Spicetify.Platform.History.push("/local-vault");
         }
       });
-      if (window.Spicetify?.Tippy) {
-        lvNavTip = Spicetify.Tippy(lvNavBtn, {
-          content: "Local Vault",
-          placement: "bottom",
-          offset: [0, 10],
-          delay: [200, 0],
-          render() {
-            const popper = document.createElement("div");
-            popper.id = "lv-tooltip-popper";
-            const box = document.createElement("div");
-            box.className = "lv-tooltip";
-            box.setAttribute("role", "tooltip");
-            box.textContent = "Local Vault";
-            popper.appendChild(box);
-            return { popper };
-          },
-        });
-      } else {
-        lvNavBtn.title = "Local Vault";
-      }
     }
 
     const baseClasses = (browseBtn.className || "")
@@ -290,6 +397,7 @@
   }
 
   Spicetify.Platform.History.listen(() => {
+    lvNavTip?.hide?.();
     syncActiveState();
     setTimeout(syncBrowseButton, 60);
   });
@@ -334,19 +442,27 @@
 
   function hasUrlPayload(e) {
     const types = Array.from(e.dataTransfer?.types || []);
+    // Don't hijack local file drops (handled cleanly by Local Vault's Download dropzone)
+    if (types.includes("Files")) return false;
     return types.includes("text/uri-list") || types.includes("text/plain");
   }
 
   window.addEventListener("dragenter", (e) => {
+    if (e.target?.closest?.(".lv-dropzone")) {
+      if (overlay) overlay.style.display = "none";
+      return;
+    }
     if (!hasUrlPayload(e)) return;
-    if (e.target?.closest?.(".lv-dropzone")) return;
     dragDepth++;
     ensureOverlay().style.display = "flex";
   });
 
   window.addEventListener("dragover", (e) => {
+    if (e.target?.closest?.(".lv-dropzone")) {
+      if (overlay) overlay.style.display = "none";
+      return;
+    }
     if (!hasUrlPayload(e)) return;
-    if (e.target?.closest?.(".lv-dropzone")) return;
     e.preventDefault();
   });
 
@@ -378,4 +494,509 @@
       Spicetify.showNotification("Click the download button in the search bar to open Local Vault");
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // Local File Next / Previous Safeguard (Skip Forward/Back buttons + Media Keys)
+  // Handles BOTH enabled & disabled Spotify skip buttons and media keys when a
+  // spotify:local: track fails to advance natively on Spotify Desktop.
+  // ---------------------------------------------------------------------------
+  let _lvSkipLock = false;
+
+  function logSkipDiag(payload) {
+    fetch("http://127.0.0.1:48721/api/debug/playback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ts: Date.now(), ...payload }),
+    }).catch(() => {});
+  }
+
+  async function forceAdvanceLocalTrack(direction, trigger = "unknown") {
+    if (_lvSkipLock) return;
+    const playerApi = Spicetify.Platform?.PlayerAPI;
+    if (!playerApi) return;
+    const before = playerApi.getState?.();
+    const curUri = before?.item?.uri || "";
+    if (!curUri.startsWith("spotify:local:")) return;
+    _lvSkipLock = true;
+
+    try {
+      // 1. If Local Vault started an active queue (e.g. an Album or Artist), step cleanly inside THAT queue!
+      const activeQ = window.__LV_ACTIVE_QUEUE__;
+      if (activeQ?.items?.length >= 2) {
+        const curIdx = activeQ.items.findIndex((x) => x.uri === curUri);
+        if (curIdx !== -1) {
+          const nextIdx = (curIdx + (direction > 0 ? 1 : -1) + activeQ.items.length) % activeQ.items.length;
+          const target = activeQ.items[nextIdx];
+          await playerApi.play(
+            { uri: "spotify:internal:local-files", pages: [{ items: activeQ.items }] },
+            { featureIdentifier: "local_files" },
+            { skipTo: { uri: target.uri, uid: target.uid, index: nextIdx } }
+          );
+          logSkipDiag({ strategy: "skip-active-queue", trigger, direction, beforeUri: curUri, targetUri: target.uri, nextIdx, count: activeQ.items.length });
+          return;
+        }
+      }
+
+      // 2. If Spotify's own state has nextItems/previousItems (e.g. local file inside a normal Spotify playlist),
+      //    try explicit skipToNext(track) / Cosmos skip_next endpoint!
+      const list = direction > 0 ? before?.nextItems || [] : before?.previousItems || [];
+      const neighbor = list[0];
+      if (neighbor?.uri) {
+        try {
+          if (direction > 0) {
+            await playerApi.skipToNext?.({ uri: neighbor.uri, uid: neighbor.uid ?? null });
+          } else {
+            await playerApi.skipToPrevious?.();
+          }
+          await new Promise((r) => setTimeout(r, 150));
+          const after1 = playerApi.getState?.();
+          if (after1?.item?.uri && after1.item.uri !== curUri) {
+            logSkipDiag({ strategy: "skip-explicit-neighbor", trigger, direction, beforeUri: curUri, afterUri: after1.item.uri });
+            return;
+          }
+        } catch {}
+      }
+
+      // 3. Try Cosmos v2 skip endpoint directly (works even when PlayerAPI wrapper stalls on local files)
+      try {
+        if (Spicetify.CosmosAsync?.post) {
+          await Spicetify.CosmosAsync.post(
+            direction > 0 ? "sp://player/v2/main/skip_next" : "sp://player/v2/main/skip_prev"
+          );
+          await new Promise((r) => setTimeout(r, 160));
+          const after2 = playerApi.getState?.();
+          if (after2?.item?.uri && after2.item.uri !== curUri) {
+            logSkipDiag({ strategy: "skip-cosmos", trigger, direction, beforeUri: curUri, afterUri: after2.item.uri });
+            return;
+          }
+        }
+      } catch {}
+
+      // 4. Final fallback: rebuild full LocalFilesAPI context and jump to next/prev local track
+      const lfa = Spicetify.Platform?.LocalFilesAPI;
+      if (!lfa || typeof lfa.getTracks !== "function") return;
+      const res = await lfa.getTracks();
+      const raw = Array.isArray(res) ? res : res?.items || [];
+      if (raw.length < 2) return;
+      const curIdx = raw.findIndex((x) => x?.uri === curUri);
+      const nextIdx =
+        curIdx === -1
+          ? 0
+          : (curIdx + (direction > 0 ? 1 : -1) + raw.length) % raw.length;
+      const pageItems = raw.map((it, idx) => ({
+        uri: it.uri,
+        uid: it.uid || `lv-q-${idx}`,
+        ...(it.metadata ? { metadata: it.metadata } : {}),
+        provider: null,
+      }));
+      const target = pageItems[nextIdx];
+      await playerApi.play(
+        { uri: "spotify:internal:local-files", pages: [{ items: pageItems }] },
+        { featureIdentifier: "local_files" },
+        { skipTo: { uri: target.uri, uid: target.uid, index: nextIdx } }
+      );
+      logSkipDiag({ strategy: "skip-local-files-fallback", trigger, direction, beforeUri: curUri, targetUri: target.uri, nextIdx, count: pageItems.length });
+    } catch (err) {
+      logSkipDiag({ strategy: "skip-error", trigger, direction, beforeUri: curUri, error: String(err?.message || err) });
+    } finally {
+      setTimeout(() => {
+        _lvSkipLock = false;
+      }, 260);
+    }
+  }
+
+  function scheduleSkipRecoveryIfStuck(direction, trigger) {
+    const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+    const curUri = st?.item?.uri || "";
+    if (!curUri.startsWith("spotify:local:")) return;
+    setTimeout(() => {
+      const after = Spicetify.Platform?.PlayerAPI?.getState?.();
+      if (after?.item?.uri === curUri) {
+        forceAdvanceLocalTrack(direction, trigger);
+      }
+    }, 180);
+  }
+
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || e.target?.isContentEditable) return;
+
+      const isNext = e.key === "MediaTrackNext" || (!e.shiftKey && e.key === "F9");
+      const isPrev = e.key === "MediaTrackPrevious" || (!e.shiftKey && e.key === "F7");
+      if (!isNext && !isPrev) return;
+      scheduleSkipRecoveryIfStuck(isNext ? 1 : -1, `key:${e.key}`);
+    },
+    true
+  );
+
+  // Catch ENABLED Spotify Skip Forward / Back button clicks if Spotify silently fails to advance on a local track
+  document.addEventListener(
+    "click",
+    (e) => {
+      const btn = e.target?.closest?.(
+        '[data-testid="control-button-skip-forward"], [data-testid="control-button-skip-back"]'
+      );
+      if (!btn) return;
+      const isNext = btn.getAttribute("data-testid") === "control-button-skip-forward";
+      scheduleSkipRecoveryIfStuck(isNext ? 1 : -1, isNext ? "btn-forward" : "btn-back");
+    },
+    true
+  );
+
+  // Catch DISABLED Spotify Skip Forward / Back button clicks (hit-tested via rect since disabled buttons swallow clicks)
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.button !== 0) return;
+      const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+      if (!st?.item?.uri?.startsWith("spotify:local:")) return;
+      const btns = document.querySelectorAll(
+        '[data-testid="control-button-skip-forward"], [data-testid="control-button-skip-back"]'
+      );
+      for (const btn of btns) {
+        if (!btn.disabled && btn.getAttribute("aria-disabled") !== "true") continue;
+        const r = btn.getBoundingClientRect();
+        if (r.width > 0 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+          e.preventDefault();
+          e.stopPropagation();
+          const isNext = btn.getAttribute("data-testid") === "control-button-skip-forward";
+          forceAdvanceLocalTrack(isNext ? 1 : -1, isNext ? "btn-forward-disabled" : "btn-back-disabled");
+          return;
+        }
+      }
+    },
+    true
+  );
+
+  // ---------------------------------------------------------------------------
+  // Clickable Local File Artists anywhere in Spotify -> Jump to Artist in Local Vault
+  // Works on: Now Playing bar, Right Now-Playing panel, and normal Spotify playlists!
+  // Zero React DOM mutation: pure delegated clicks + hover CSS + multi-artist glass popover.
+  // ---------------------------------------------------------------------------
+  const COMMA_EXCEPTIONS = [
+    "Tyler, The Creator",
+    "Earth, Wind & Fire",
+    "Earth, Wind and Fire",
+    "Crosby, Stills & Nash",
+    "Crosby, Stills, Nash & Young",
+    "Emerson, Lake & Palmer",
+    "Peter, Paul and Mary",
+    "Peter, Bjorn and John",
+    "Black Country, New Road",
+    "Danny Brown, JPEGMAFIA",
+  ];
+
+  function splitLocalArtists(raw) {
+    const str = String(raw || "").trim();
+    if (!str || str.toLowerCase() === "unknown artist") return [];
+    let working = str;
+    const sentinels = {};
+    COMMA_EXCEPTIONS.forEach((exc, idx) => {
+      const re = new RegExp(exc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig");
+      working = working.replace(re, (m) => {
+        const tok = `__LVX${idx}__`;
+        sentinels[tok] = m;
+        return tok;
+      });
+    });
+    const out = [];
+    const seen = new Set();
+    for (const part of working.split(/\s*(?:,|;|\/|\b(?:feat\.?|ft\.?|featuring)\b)\s*/i)) {
+      let clean = part.trim();
+      for (const [tok, orig] of Object.entries(sentinels)) clean = clean.replace(tok, orig);
+      clean = clean.replace(/^[\(\[\-\s]+|[\)\]\-\s]+$/g, "").trim();
+      if (!clean || clean.toLowerCase() === "unknown artist") continue;
+      const lk = clean.toLowerCase();
+      if (!seen.has(lk)) {
+        seen.add(lk);
+        out.push(clean);
+      }
+    }
+    return out;
+  }
+
+  function parseLocalUriArtist(uri) {
+    if (!uri || !uri.startsWith("spotify:local:")) return "";
+    const parts = uri.slice("spotify:local:".length).split(":");
+    if (parts.length < 4) return "";
+    try {
+      return decodeURIComponent(String(parts[0] || "").replace(/\+/g, " ")).trim();
+    } catch {
+      return String(parts[0] || "").trim();
+    }
+  }
+
+  function isCurrentTrackLocal(st) {
+    const item = st?.item || Spicetify.Player?.data?.item;
+    if (!item) return false;
+    const uri = String(item.uri || "");
+    if (uri.startsWith("spotify:local:") || uri.startsWith("spotify:local-file:")) return true;
+    if (item.isLocal === true || item.metadata?.is_local === "true" || item.metadata?.local_file_uri) return true;
+    const ctxUri = String(st?.context?.uri || "");
+    if (ctxUri === "spotify:local-files" || ctxUri === "spotify:internal:local-files") return true;
+    if (Array.isArray(item.artists) && item.artists.length > 0 && item.artists.every((a) => !a?.uri)) return true;
+    return false;
+  }
+
+  function getCurrentLocalArtistNames(st, fallbackText = "") {
+    const item = st?.item || Spicetify.Player?.data?.item;
+    const uri = String(item?.uri || "");
+    const raw =
+      (item?.artists || []).map((a) => a?.name).filter(Boolean).join(", ") ||
+      parseLocalUriArtist(uri) ||
+      String(fallbackText || "").trim();
+    return splitLocalArtists(raw);
+  }
+
+  function tagRightSidebarLocalArtistNodes(st) {
+    try {
+      document.querySelectorAll('[data-lv-right-artist="1"]').forEach((el) => el.removeAttribute("data-lv-right-artist"));
+      if (!isCurrentTrackLocal(st)) return;
+      const artists = getCurrentLocalArtistNames(st);
+      if (!artists.length) return;
+      const artistLowSet = new Set(artists.map((a) => a.toLowerCase()));
+      const fullJoined = artists.join(", ").toLowerCase();
+      const sidebars = document.querySelectorAll('.Root__right-sidebar, aside, [aria-label="Now playing view"]');
+      for (const sb of sidebars) {
+        sb.querySelectorAll('[data-encore-id="text"], span[dir="auto"]').forEach((node) => {
+          if (node.closest("a[href], button, ul, li")) return;
+          const txt = (node.textContent || "").trim().toLowerCase();
+          if (!txt) return;
+          if (artistLowSet.has(txt) || txt === fullJoined) {
+            node.setAttribute("data-lv-right-artist", "1");
+          }
+        });
+      }
+    } catch {}
+  }
+
+  let _rightArtistTagTimer = null;
+  function syncPlayingLocalClass() {
+    try {
+      const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+      const isLocal = isCurrentTrackLocal(st);
+      document.documentElement.classList.toggle("lv-playing-local", isLocal);
+      tagRightSidebarLocalArtistNodes(st);
+      clearTimeout(_rightArtistTagTimer);
+      if (isLocal) {
+        _rightArtistTagTimer = setTimeout(() => {
+          tagRightSidebarLocalArtistNodes(Spicetify.Platform?.PlayerAPI?.getState?.());
+        }, 180);
+      }
+    } catch {}
+  }
+
+  syncPlayingLocalClass();
+  try {
+    Spicetify.Player?.addEventListener?.("songchange", syncPlayingLocalClass);
+    Spicetify.Platform?.PlayerAPI?.getEvents?.()?.addListener?.("update", syncPlayingLocalClass);
+  } catch {}
+
+  let chooserEl = null;
+  function closeArtistChooser() {
+    if (chooserEl) {
+      chooserEl.remove();
+      chooserEl = null;
+    }
+  }
+
+  function openInLocalVault(navReq) {
+    closeArtistChooser();
+    window.__LOCAL_VAULT_PENDING_NAV__ = navReq;
+    const path = Spicetify.Platform.History.location?.pathname || "";
+    if (path.startsWith("/local-vault")) {
+      window.dispatchEvent(new CustomEvent("lv:navigate", { detail: navReq }));
+    } else {
+      Spicetify.Platform.History.push("/local-vault");
+    }
+  }
+
+  function openArtistOrChooser(artists, x, y) {
+    const clean = (artists || []).filter(Boolean);
+    if (!clean.length) return;
+    if (clean.length === 1) {
+      openInLocalVault({ type: "artist", name: clean[0] });
+      return;
+    }
+    closeArtistChooser();
+    chooserEl = document.createElement("div");
+    chooserEl.id = "lv-artist-chooser";
+    const head = document.createElement("div");
+    head.className = "lv-ac-head";
+    head.textContent = "Open in Local Vault";
+    chooserEl.appendChild(head);
+    for (const name of clean.slice(0, 6)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "lv-ac-item";
+      btn.textContent = name;
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openInLocalVault({ type: "artist", name });
+      });
+      chooserEl.appendChild(btn);
+    }
+    document.body.appendChild(chooserEl);
+    const rect = chooserEl.getBoundingClientRect();
+    const left = Math.max(12, Math.min(window.innerWidth - rect.width - 12, x - rect.width / 2));
+    const top = y - rect.height - 10 > 12 ? y - rect.height - 10 : Math.min(window.innerHeight - rect.height - 12, y + 12);
+    chooserEl.style.left = `${Math.round(left)}px`;
+    chooserEl.style.top = `${Math.round(top)}px`;
+  }
+
+  document.addEventListener(
+    "mousedown",
+    (e) => {
+      if (chooserEl && !chooserEl.contains(e.target)) closeArtistChooser();
+    },
+    true
+  );
+
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "Escape" && chooserEl) closeArtistChooser();
+    },
+    true
+  );
+
+  // Resolve full (untruncated) artist string for a local playlist row if possible
+  async function resolveFullLocalRowArtists(rowEl, fallbackText) {
+    const titleEl = rowEl.querySelector('.main-trackList-rowTitle, [aria-colindex="2"] div[dir="auto"], [aria-colindex="2"] .standalone-ellipsis-one-line');
+    const rowTitle = (titleEl?.textContent || "").trim().toLowerCase();
+    // 1. Check currently playing local item first (fast 0ms path)
+    const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+    if (st?.item?.uri?.startsWith("spotify:local:")) {
+      const playingName = (st.item.name || "").trim().toLowerCase();
+      if (rowTitle && playingName && (playingName === rowTitle || playingName.startsWith(rowTitle.replace(/…|\.\.\.$/, "")))) {
+        const fromItem = (st.item.artists || []).map((a) => a?.name).filter(Boolean).join(", ") || parseLocalUriArtist(st.item.uri);
+        if (fromItem) return splitLocalArtists(fromItem);
+      }
+    }
+    // 2. Check Spotify LocalFilesAPI by title match (fixes truncated "EsDeeKid ft. Timot...")
+    if (rowTitle && Spicetify.Platform?.LocalFilesAPI?.getTracks) {
+      try {
+        const res = await Spicetify.Platform.LocalFilesAPI.getTracks();
+        const raw = Array.isArray(res) ? res : res?.items || [];
+        const cleanRowTitle = rowTitle.replace(/…|\.\.\.$/, "").trim();
+        const found = raw.find((x) => {
+          const n = (x?.name || "").trim().toLowerCase();
+          return n === rowTitle || (cleanRowTitle.length >= 4 && n.startsWith(cleanRowTitle));
+        });
+        if (found) {
+          const full = (found.artists || []).map((a) => a?.name).filter(Boolean).join(", ") || parseLocalUriArtist(found.uri);
+          if (full) return splitLocalArtists(full);
+        }
+      } catch {}
+    }
+    return splitLocalArtists(fallbackText);
+  }
+
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (e.button !== 0) return;
+      if (e.target?.closest?.("a[href], #lv-artist-chooser, .lv-root")) return;
+
+      // Case 1: Now Playing Bar OR Right Now-Playing Sidebar local artist click
+      // (Spotify 1.3.14 uses .xWxKc65wzdsgLlhxW_rT in dwp-panel-section.js Right Pane,
+      // .main-trackInfo-artists / context-item-info-second-row / now-playing-widget-v2-byline in Bottom Bar,
+      // plus hash-independent Right Sidebar text matching so future Spotify updates keep working)
+      const subWrap = e.target?.closest?.(
+        '.main-trackInfo-artists, .xWxKc65wzdsgLlhxW_rT, [data-lv-right-artist="1"], [data-testid="context-item-info-second-row"], [data-testid="now-playing-widget-v2-byline"], [data-testid="context-item-info-subtitles"]'
+      );
+      if (subWrap) {
+        const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+        if (!isCurrentTrackLocal(st)) return;
+        const artists = getCurrentLocalArtistNames(st, subWrap.textContent || "");
+        if (artists.length) {
+          e.preventDefault();
+          e.stopPropagation();
+          // If the user clicked a specific individual artist span (e.g. inside a multi-artist Right Pane row), go directly to it
+          const clickedTxt = (e.target?.textContent || "").trim().toLowerCase();
+          const directHit = artists.length > 1 && clickedTxt ? artists.find((a) => a.toLowerCase() === clickedTxt) : null;
+          if (directHit) {
+            openInLocalVault({ type: "artist", name: directHit });
+          } else {
+            openArtistOrChooser(artists, e.clientX, e.clientY);
+          }
+        }
+        return;
+      }
+
+      // Case 1b: Hash-independent fallback for Right Now-Playing Pane artist text
+      const inRightSidebar = e.target?.closest?.('.Root__right-sidebar, aside, [aria-label="Now playing view"]');
+      if (inRightSidebar && !e.target?.closest?.("button, ul, li")) {
+        const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+        if (isCurrentTrackLocal(st)) {
+          const artists = getCurrentLocalArtistNames(st);
+          const textNode = e.target?.closest?.('[data-encore-id="text"], span[dir="auto"]') || e.target;
+          const clickedTxt = (textNode?.textContent || "").trim();
+          const clickedLow = clickedTxt.toLowerCase();
+          if (clickedLow && artists.length) {
+            const directHit = artists.find((a) => a.toLowerCase() === clickedLow);
+            const joinedLow = artists.join(", ").toLowerCase();
+            if (directHit || clickedLow === joinedLow || splitLocalArtists(clickedTxt).some((p) => artists.some((a) => a.toLowerCase() === p.toLowerCase()))) {
+              e.preventDefault();
+              e.stopPropagation();
+              if (directHit) {
+                openInLocalVault({ type: "artist", name: directHit });
+              } else {
+                openArtistOrChooser(artists, e.clientX, e.clientY);
+              }
+              return;
+            }
+          }
+        }
+      }
+
+      // Case 2: Local file row inside a normal Spotify Playlist / Local Files table (Compact OR List view)
+      // (Spotify 1.3.14 uses .main-trackList-trackListRow and .main-trackList-rowSubTitle)
+      const row = e.target?.closest?.('.main-trackList-trackListRow, [data-testid="tracklist-row"]');
+      if (!row) return;
+      // Only handle local file rows (no Spotify catalog artist or track links)
+      if (row.querySelector('a[href*="/artist/"], a[href*="/track/"]')) return;
+
+      const grid = row.closest('[role="grid"], [role="table"], .main-trackList-trackList');
+      const col3Header = (grid?.querySelector('[role="columnheader"][aria-colindex="3"]')?.textContent || "").trim().toLowerCase();
+      const isCompact = col3Header.includes("artist");
+
+      const subTitleEl = e.target?.closest?.(".main-trackList-rowSubTitle");
+      const clickedCol = e.target?.closest?.("[aria-colindex], .main-trackList-rowSectionVariable");
+      const colIdx = clickedCol?.getAttribute("aria-colindex");
+
+      // Artist click: .main-trackList-rowSubTitle in BOTH Compact & List views, or col 3 in Compact mode
+      const isArtistClick = Boolean(subTitleEl && row.contains(subTitleEl)) || Boolean(isCompact && colIdx === "3");
+
+      if (isArtistClick) {
+        const txt = (subTitleEl?.textContent || clickedCol?.textContent || "").trim();
+        if (!txt) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const cx = e.clientX;
+        const cy = e.clientY;
+        resolveFullLocalRowArtists(row, txt).then((artists) => {
+          if (artists.length) openArtistOrChooser(artists, cx, cy);
+        });
+        return;
+      }
+
+      // Album click: col 4 in Compact mode, or col 3 in List mode (for real albums, not Single/Singles)
+      const isAlbumClick = (isCompact && colIdx === "4") || (!isCompact && colIdx === "3");
+      if (isAlbumClick && clickedCol) {
+        const albTxt = (clickedCol.textContent || "").trim();
+        if (albTxt && !["single", "singles", "unknown album"].includes(albTxt.toLowerCase())) {
+          e.preventDefault();
+          e.stopPropagation();
+          openInLocalVault({ type: "album", name: albTxt });
+        }
+        return;
+      }
+    },
+    true
+  );
 })();

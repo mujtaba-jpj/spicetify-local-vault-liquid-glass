@@ -1,60 +1,71 @@
 /* ==========================================================================
-   Local Vault — Ultra-Minimal Apple Music Style
-   Golden Rule: Calm, borderless content surfaces; Liquid Glass reserved for
-   floating popovers, modals, and preview dock.
+   Local Vault — Native Spotify + Apple Music Liquid Glass Pro Styling
+   Consistent typography, borderless tracklist, Liquid Glass floating sheets,
+   portaled menus/dropdowns/comboboxes, Light & Dark graphite parity.
    ========================================================================== */
 
-.lv-root {
+:root {
   --lv-text: var(--spice-text, #ffffff);
-  --lv-subtext: var(--spice-subtext, rgba(255, 255, 255, 0.56));
-  --lv-accent: var(--spice-button, #fa2d48);
-  --lv-accent-soft: rgba(var(--spice-rgb-button, 250, 45, 72), 0.14);
-  --lv-surface: rgba(var(--spice-rgb-text, 255, 255, 255), 0.045);
-  --lv-surface-hover: rgba(var(--spice-rgb-text, 255, 255, 255), 0.085);
-  --lv-hairline: rgba(var(--spice-rgb-text, 255, 255, 255), 0.08);
-  --lv-glass-sheet: var(--am-glass-sheet, rgba(26, 26, 32, 0.78));
+  --lv-subtext: var(--spice-subtext, rgba(255, 255, 255, 0.62));
+  --lv-accent: var(--am-accent, var(--spice-button, #fa2d48));
+  --lv-accent-soft: rgba(var(--spice-rgb-button, 250, 45, 72), 0.15);
+  --lv-surface: rgba(var(--spice-rgb-text, 255, 255, 255), 0.05);
+  --lv-surface-hover: rgba(var(--spice-rgb-text, 255, 255, 255), 0.095);
+  --lv-surface-active: rgba(var(--spice-rgb-text, 255, 255, 255), 0.13);
+  --lv-hairline: rgba(var(--spice-rgb-text, 255, 255, 255), 0.09);
+  --lv-glass-sheet: var(--am-glass-sheet, rgba(36, 37, 42, 0.86));
   --lv-glass-edge: var(--am-glass-edge-strong, rgba(var(--spice-rgb-text, 255, 255, 255), 0.14));
-  --lv-glass-rim: var(--am-rim, inset 0 0.75px 0 rgba(255, 255, 255, 0.24));
-  --lv-glass-shadow: var(--am-shadow-sheet, 0 20px 52px rgba(0, 0, 0, 0.45));
+  --lv-glass-rim: var(--am-rim, inset 0 0.75px 0 rgba(255, 255, 255, 0.2));
+  --lv-glass-shadow: var(--am-shadow-sheet, 0 20px 52px rgba(0, 0, 0, 0.44));
+  --lv-blur-sheet: var(--am-blur-sheet, blur(32px) saturate(190%));
   --lv-success: #30d158;
+  --lv-warn: #ff9f0a;
   --lv-danger: #ff453a;
   --lv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --lv-font: var(--am-font, -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif);
+}
 
+.lv-root {
   position: relative;
   min-height: 100%;
-  max-width: 1360px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 20px 32px 120px;
+  padding: 20px 32px 140px;
   color: var(--lv-text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  font-family: var(--lv-font);
   box-sizing: border-box;
 }
 
 .lv-root *,
 .lv-root *::before,
-.lv-root *::after {
+.lv-root *::after,
+.lv-portal *,
+.lv-portal *::before,
+.lv-portal *::after {
   box-sizing: border-box;
+  font-family: var(--lv-font);
 }
 
-/* Floating Liquid Glass Sheet (ONLY for modals, action menus, preview dock) */
+/* Floating Liquid Glass Sheet (Portaled modals, context menus, dropdowns, preview dock) */
 .lv-sheet {
   background-color: var(--lv-glass-sheet);
   background-image: var(--am-sheen, none);
-  backdrop-filter: blur(36px) saturate(195%);
-  -webkit-backdrop-filter: blur(36px) saturate(195%);
+  backdrop-filter: var(--lv-blur-sheet);
+  -webkit-backdrop-filter: var(--lv-blur-sheet);
   border: 1px solid var(--lv-glass-edge);
   box-shadow: var(--lv-glass-rim), var(--lv-glass-shadow);
-  border-radius: 18px;
+  border-radius: 16px;
+  color: var(--lv-text);
 }
 
-/* Header — pure minimal Apple Music typography, zero tacky icon box */
+/* Header */
 .lv-header {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 22px;
+  margin-bottom: 20px;
   padding-bottom: 16px;
   border-bottom: 1px solid var(--lv-hairline);
 }
@@ -65,14 +76,16 @@
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.1;
+  color: var(--lv-text);
 }
 
 .lv-subtitle {
-  margin: 5px 0 0;
+  margin: 6px 0 0;
   font-size: 13px;
   color: var(--lv-subtext);
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -82,6 +95,7 @@
   height: 7px;
   border-radius: 50%;
   background: var(--lv-danger);
+  flex-shrink: 0;
 }
 .lv-dot.online {
   background: var(--lv-success);
@@ -91,9 +105,10 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
-/* Minimal Controls & Buttons (clean, borderless or whisper-soft surface) */
+/* Buttons */
 .lv-btn {
   display: inline-flex;
   align-items: center;
@@ -108,7 +123,7 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.16s var(--lv-ease), transform 0.14s var(--lv-ease), opacity 0.16s;
+  transition: background 0.15s var(--lv-ease), transform 0.12s var(--lv-ease), opacity 0.15s, color 0.15s;
   white-space: nowrap;
 }
 
@@ -121,7 +136,7 @@
 }
 
 .lv-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.42;
   cursor: not-allowed;
 }
 
@@ -143,18 +158,28 @@
 
 .lv-btn-primary:hover:not(:disabled) {
   background: var(--spice-button-active, var(--lv-accent));
-  filter: brightness(1.05);
+  filter: brightness(1.06);
+}
+
+.lv-btn-soft {
+  background: var(--lv-accent-soft);
+  color: var(--lv-accent);
+  font-weight: 600;
+}
+
+.lv-btn-soft:hover:not(:disabled) {
+  background: rgba(var(--spice-rgb-button, 250, 45, 72), 0.22);
 }
 
 .lv-btn-sm {
-  height: 29px;
-  padding: 0 11px;
+  height: 30px;
+  padding: 0 12px;
   font-size: 12px;
 }
 
 .lv-btn-icon {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border-radius: 50%;
   background: transparent;
@@ -164,6 +189,10 @@
 .lv-btn-icon:hover:not(:disabled) {
   background: var(--lv-surface-hover);
   color: var(--lv-text);
+}
+
+.lv-btn-danger {
+  color: var(--lv-danger);
 }
 
 .lv-btn:focus-visible,
@@ -179,15 +208,16 @@
   outline: none;
 }
 
-/* Custom minimal checkboxes (no bright white default squares in Dark Mode) */
-.lv-root input[type="checkbox"] {
+/* Custom Checkboxes */
+.lv-root input[type="checkbox"],
+.lv-portal input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
   width: 15px;
   height: 15px;
   margin: 0;
   border-radius: 4px;
-  border: 1.5px solid rgba(var(--spice-rgb-text, 255, 255, 255), 0.24);
+  border: 1.5px solid rgba(var(--spice-rgb-text, 255, 255, 255), 0.26);
   background: transparent;
   cursor: pointer;
   display: inline-grid;
@@ -196,16 +226,19 @@
   flex-shrink: 0;
 }
 
-.lv-root input[type="checkbox"]:hover {
-  border-color: rgba(var(--spice-rgb-text, 255, 255, 255), 0.45);
+.lv-root input[type="checkbox"]:hover,
+.lv-portal input[type="checkbox"]:hover {
+  border-color: rgba(var(--spice-rgb-text, 255, 255, 255), 0.5);
 }
 
-.lv-root input[type="checkbox"]:checked {
+.lv-root input[type="checkbox"]:checked,
+.lv-portal input[type="checkbox"]:checked {
   background: var(--lv-accent);
   border-color: var(--lv-accent);
 }
 
-.lv-root input[type="checkbox"]:checked::after {
+.lv-root input[type="checkbox"]:checked::after,
+.lv-portal input[type="checkbox"]:checked::after {
   content: "";
   width: 8px;
   height: 5px;
@@ -214,18 +247,14 @@
   transform: rotate(-45deg) translateY(-1px);
 }
 
-.lv-btn-danger {
-  color: var(--lv-danger);
-}
-
-/* Segmented Navigation + Search */
+/* Navigation Row */
 .lv-nav-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 
 .lv-tabs {
@@ -250,7 +279,7 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.18s var(--lv-ease), color 0.18s;
+  transition: background 0.16s var(--lv-ease), color 0.16s;
 }
 
 .lv-tab:hover {
@@ -258,7 +287,7 @@
 }
 
 .lv-tab.active {
-  background: var(--lv-surface-hover);
+  background: var(--lv-surface-active);
   color: var(--lv-text);
   font-weight: 600;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
@@ -270,30 +299,47 @@
   font-variant-numeric: tabular-nums;
 }
 
-.lv-search-wrap {
-  position: relative;
-  min-width: 220px;
-  flex: 0 1 280px;
+.lv-nav-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.lv-input,
-.lv-select {
+.lv-search-wrap {
+  position: relative;
+  min-width: 210px;
+  flex: 0 1 260px;
+}
+
+.lv-input {
   width: 100%;
   height: 36px;
-  padding: 0 13px;
+  padding: 0 12px;
   border-radius: 10px;
   border: 1px solid var(--lv-hairline);
   background: var(--lv-surface);
   color: var(--lv-text);
   font-size: 13px;
   outline: none;
-  transition: border-color 0.16s, background 0.16s;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.lv-input::placeholder {
+  color: var(--lv-subtext);
+  opacity: 0.75;
+}
+
+.lv-input:focus {
+  border-color: var(--lv-accent);
+  background: var(--lv-surface-hover);
 }
 
 .lv-search-wrap .lv-input {
   height: 34px;
   border-radius: 999px;
   padding-left: 34px;
+  padding-right: 28px;
   border-color: transparent;
 }
 
@@ -307,37 +353,282 @@
   display: flex;
 }
 
-.lv-input:focus,
-.lv-select:focus {
+.lv-search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--lv-surface-hover);
+  color: var(--lv-subtext);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.lv-search-clear:hover {
+  color: var(--lv-text);
+}
+
+/* Custom Glass Select & Sort Button (Zero flaky native <select>) */
+.lv-select-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  width: 100%;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--lv-hairline);
+  background: var(--lv-surface);
+  color: var(--lv-text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.lv-select-btn:hover {
+  background: var(--lv-surface-hover);
+}
+
+.lv-select-btn.open {
   border-color: var(--lv-accent);
   background: var(--lv-surface-hover);
 }
 
-/* Offline Banner */
-.lv-offline-card {
-  padding: 18px 20px;
-  margin-bottom: 22px;
-  border-radius: 16px;
+.lv-select-btn.pill {
+  width: auto;
+  height: 30px;
+  border-radius: 999px;
+  padding: 0 12px;
+  font-size: 12px;
+  border-color: transparent;
+}
+
+/* Searchable Combobox */
+.lv-combo-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.lv-combo-wrap .lv-input {
+  padding-right: 32px;
+}
+
+.lv-combo-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--lv-subtext);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.lv-combo-toggle:hover {
+  background: var(--lv-surface-hover);
+  color: var(--lv-text);
+}
+
+.lv-combo-dropdown {
+  position: fixed;
+  z-index: 10040;
+  max-height: 256px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lv-combo-opt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--lv-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.lv-combo-opt:hover,
+.lv-combo-opt.highlighted {
+  background: var(--lv-surface-hover);
+}
+
+.lv-combo-opt.selected {
+  background: var(--lv-accent-soft);
+  color: var(--lv-accent);
+  font-weight: 600;
+}
+
+.lv-combo-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  overflow: hidden;
   background: var(--lv-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--lv-subtext);
+  flex-shrink: 0;
+}
+
+.lv-combo-avatar.round {
+  border-radius: 50%;
+}
+
+.lv-combo-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lv-combo-meta {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--lv-subtext);
+  flex-shrink: 0;
+}
+
+/* Multi-Artist Chip Combobox */
+.lv-multi-combo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 4px 32px 4px 8px;
+  border-radius: 10px;
+  background: var(--lv-surface);
+  border: 1px solid var(--lv-hairline);
+  cursor: text;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.lv-multi-combo.focused,
+.lv-multi-combo:focus-within {
+  border-color: var(--lv-accent);
+  background: var(--lv-surface-hover);
+}
+
+.lv-multi-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+
+.lv-artist-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 6px 0 9px;
+  border-radius: 999px;
+  background: var(--lv-accent-soft);
+  border: 1px solid rgba(var(--spice-rgb-button, 250, 45, 72), 0.28);
+  color: var(--lv-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.lv-artist-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--lv-subtext);
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s, color 0.12s;
+}
+
+.lv-artist-chip-x:hover {
+  background: rgba(var(--spice-rgb-text, 255, 255, 255), 0.14);
+  color: var(--lv-text);
+}
+
+.lv-multi-input {
+  flex: 1;
+  min-width: 110px;
+  height: 26px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--lv-text);
+  font: inherit;
+  font-size: 13px;
+  padding: 0 4px;
+}
+
+.lv-multi-input::placeholder {
+  color: var(--lv-subtext);
+  opacity: 0.72;
+}
+
+/* Offline Banner & Suggestion Banner */
+.lv-offline-card,
+.lv-banner {
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  border-radius: 14px;
+  background: var(--lv-surface);
+  border: 1px solid var(--lv-hairline);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
+}
+
+.lv-banner-accent {
+  background: var(--lv-accent-soft);
+  border-color: rgba(var(--spice-rgb-button, 250, 45, 72), 0.28);
 }
 
 .lv-code {
   display: inline-block;
-  margin-top: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
+  margin-top: 6px;
+  padding: 5px 9px;
+  border-radius: 7px;
   background: rgba(0, 0, 0, 0.25);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   user-select: all;
 }
 
-/* Drop & Download Zone — calm, minimal, spacious */
+/* Drop & Download Zone */
 .lv-dropzone {
   padding: 36px 28px;
   text-align: center;
@@ -345,7 +636,7 @@
   background: var(--lv-surface);
   border: 1.5px dashed var(--lv-hairline);
   transition: border-color 0.2s var(--lv-ease), background 0.2s var(--lv-ease);
-  margin-bottom: 26px;
+  margin-bottom: 24px;
 }
 
 .lv-dropzone.dragover {
@@ -394,12 +685,21 @@
   color: var(--lv-subtext);
 }
 
+.lv-drop-footer {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 /* Probe Result Panel */
 .lv-probe-card {
   padding: 22px 24px;
   border-radius: 18px;
   background: var(--lv-surface);
-  margin-bottom: 26px;
+  margin-bottom: 24px;
 }
 
 .lv-probe-top {
@@ -494,14 +794,14 @@
 
 .lv-form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
   gap: 12px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .lv-field label {
   display: block;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--lv-subtext);
   margin-bottom: 5px;
@@ -613,7 +913,7 @@
   margin-top: 2px;
 }
 
-/* Albums & Artists Grids — Borderless Apple Music Style! */
+/* Albums & Artists Grids — Borderless Spotify / Apple Music Cards */
 .lv-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
@@ -623,13 +923,15 @@
 .lv-media-card {
   padding: 10px;
   margin: -10px;
-  border-radius: 16px;
+  border-radius: 14px;
   cursor: pointer;
   background: transparent;
   border: 0;
-  transition: background 0.18s var(--lv-ease);
+  transition: background 0.16s var(--lv-ease);
   display: flex;
   flex-direction: column;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
 }
 
 .lv-media-card:hover {
@@ -640,19 +942,29 @@
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
-  border-radius: 11px;
-  overflow: hidden;
   margin-bottom: 10px;
+}
+
+.lv-cover-media {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  overflow: hidden;
   background: var(--lv-surface);
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--lv-subtext);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.20);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
 }
 
-.lv-cover-wrap.round {
+.lv-cover-media.round {
   border-radius: 50%;
+}
+
+.lv-cover-wrap.round .lv-cover-play {
+  right: 6px;
+  bottom: 6px;
 }
 
 .lv-cover-img {
@@ -666,19 +978,19 @@
   position: absolute;
   right: 10px;
   bottom: 10px;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   border: 0;
-  background: rgba(20, 20, 24, 0.72);
-  backdrop-filter: blur(14px);
+  background: var(--lv-accent);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 0.18s var(--lv-ease), transform 0.18s var(--lv-ease), background 0.16s;
+  transform: translateY(6px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  transition: opacity 0.18s var(--lv-ease), transform 0.18s var(--lv-ease), filter 0.14s;
   cursor: pointer;
 }
 
@@ -688,12 +1000,12 @@
 }
 
 .lv-cover-play:hover {
-  background: var(--lv-accent);
+  filter: brightness(1.08);
   transform: scale(1.06);
 }
 
 .lv-card-title {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
@@ -702,7 +1014,7 @@
 }
 
 .lv-card-sub {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--lv-subtext);
   margin-top: 2px;
   white-space: nowrap;
@@ -717,24 +1029,24 @@
   margin-top: 3px;
 }
 
-/* Detail Hero */
+/* Detail Hero (Album & Artist pages — matches Spotify entity header rhythm) */
 .lv-detail-hero {
   display: flex;
   flex-wrap: wrap;
   gap: 24px;
   align-items: flex-end;
   padding: 6px 0 24px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
   border-bottom: 1px solid var(--lv-hairline);
 }
 
 .lv-detail-cover {
-  width: 180px;
-  height: 180px;
-  border-radius: 14px;
+  width: 192px;
+  height: 192px;
+  border-radius: 12px;
   overflow: hidden;
   background: var(--lv-surface);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -746,14 +1058,58 @@
   border-radius: 50%;
 }
 
-/* Track List — Open, Minimal Apple Music Table (NO heavy bordered container or 6 action circles!) */
+.lv-artist-avatar-edit {
+  position: relative;
+  cursor: pointer;
+}
+
+.lv-avatar-edit-badge {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 7px 0 9px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffffff;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.lv-artist-avatar-edit:hover .lv-avatar-edit-badge {
+  opacity: 1;
+}
+
+.lv-hero-play-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--lv-accent);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(var(--spice-rgb-button, 250, 45, 72), 0.32);
+  transition: transform 0.14s var(--lv-ease), filter 0.14s;
+}
+
+.lv-hero-play-btn:hover {
+  transform: scale(1.05);
+  filter: brightness(1.07);
+}
+
+/* Toolbar & Filter Pills */
 .lv-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .lv-filter-pills {
@@ -763,7 +1119,7 @@
 }
 
 .lv-pill {
-  height: 28px;
+  height: 29px;
   padding: 0 12px;
   border-radius: 999px;
   border: 0;
@@ -772,7 +1128,7 @@
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.16s, color 0.16s;
+  transition: background 0.15s, color 0.15s;
 }
 
 .lv-pill:hover {
@@ -786,29 +1142,78 @@
   font-weight: 600;
 }
 
+/* Bulk Selection Floating Bar */
+.lv-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: var(--lv-accent-soft);
+  border: 1px solid rgba(var(--spice-rgb-button, 250, 45, 72), 0.25);
+}
+
+/* Native Spotify-Style Track Table */
 .lv-track-table {
   width: 100%;
+  user-select: none;
 }
 
 .lv-track-row {
   display: grid;
-  grid-template-columns: 28px 42px minmax(180px, 2.4fr) minmax(120px, 1.3fr) 128px 56px 72px;
+  grid-template-columns: 36px minmax(220px, 2.8fr) minmax(130px, 1.5fr) 124px 54px 44px;
   gap: 12px;
   align-items: center;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border-bottom: 1px solid var(--lv-hairline);
-  transition: background 0.14s var(--lv-ease);
+  min-height: 54px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  transition: background 0.12s ease;
+  position: relative;
 }
 
 .lv-track-row.lv-track-head {
-  font-size: 11px;
+  min-height: 36px;
+  padding: 6px 12px 8px;
+  margin-bottom: 6px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--lv-hairline);
+  font-size: 11.5px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--lv-subtext);
-  border-radius: 0;
-  padding-bottom: 9px;
+}
+
+.lv-col-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  padding: 2px 0;
+  cursor: pointer;
+  transition: color 0.14s;
+}
+
+.lv-col-sort:hover,
+.lv-col-sort.active {
+  color: var(--lv-text);
+}
+
+.lv-col-sort.active {
+  color: var(--lv-accent);
+}
+
+.lv-track-row:not(.lv-track-head) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
 }
 
 .lv-track-row:not(.lv-track-head):hover {
@@ -819,17 +1224,97 @@
   background: var(--lv-accent-soft);
 }
 
+.lv-track-row.menu-open {
+  background: var(--lv-surface-hover);
+}
+
+.lv-track-row.playing .lv-track-title {
+  color: var(--lv-accent);
+}
+
+/* Column 1: # / Play-Pause / Equalizer / Select Checkbox */
+.lv-idx-cell {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--lv-subtext);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  position: relative;
+}
+
+.lv-idx-play {
+  display: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--lv-text);
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.lv-track-row:hover .lv-idx-num,
+.lv-track-row:hover .lv-eq {
+  display: none;
+}
+
+.lv-track-row:hover .lv-idx-play {
+  display: inline-flex;
+}
+
+.lv-track-row.playing .lv-idx-play {
+  color: var(--lv-accent);
+}
+
+/* Animated 3-bar Spotify Playing Equalizer */
+.lv-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 13px;
+}
+
+.lv-eq span {
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--lv-accent);
+  animation: lvEqBar 0.85s ease-in-out infinite;
+}
+
+.lv-eq span:nth-child(1) { height: 55%; animation-delay: 0s; }
+.lv-eq span:nth-child(2) { height: 100%; animation-delay: 0.22s; }
+.lv-eq span:nth-child(3) { height: 70%; animation-delay: 0.44s; }
+
+@keyframes lvEqBar {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+
+/* Title Cell (Cover Art + Title + Clickable Artist) */
+.lv-title-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
 .lv-track-thumb {
   width: 40px;
   height: 40px;
-  border-radius: 7px;
+  border-radius: 6px;
   overflow: hidden;
   background: var(--lv-surface);
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--lv-subtext);
-  cursor: pointer;
+  flex-shrink: 0;
   position: relative;
 }
 
@@ -839,20 +1324,72 @@
   object-fit: cover;
 }
 
-.lv-thumb-play {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.52);
-  color: #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: opacity 0.14s;
+.lv-track-title {
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--lv-text);
 }
 
-.lv-track-row:hover .lv-thumb-play {
-  opacity: 1;
+.lv-track-sub {
+  display: block;
+  font-size: 12.5px;
+  color: var(--lv-subtext);
+  margin-top: 1px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lv-track-sub .lv-link-btn {
+  display: inline;
+  vertical-align: baseline;
+}
+
+.lv-link-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lv-link-btn:hover {
+  color: var(--lv-text);
+  text-decoration: underline;
+}
+
+.lv-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.lv-badge-keep {
+  background: rgba(48, 209, 88, 0.16);
+  color: var(--lv-success);
+}
+
+.lv-badge-dup {
+  background: rgba(255, 159, 10, 0.18);
+  color: var(--lv-warn);
+}
+
+.lv-badge-accent {
+  background: var(--lv-accent-soft);
+  color: var(--lv-accent);
 }
 
 .lv-fmt-label {
@@ -870,7 +1407,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--lv-subtext);
-  opacity: 0.45;
+  opacity: 0.4;
   flex-shrink: 0;
 }
 
@@ -890,34 +1427,62 @@
   text-overflow: ellipsis;
 }
 
-/* Whisper-quiet hover-only row actions (just Edit + More) */
+.lv-col-dur {
+  text-align: right;
+  font-size: 12.5px;
+  color: var(--lv-subtext);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Row trailing More button */
 .lv-row-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
   opacity: 0;
-  transition: opacity 0.14s;
+  transition: opacity 0.12s;
 }
 
 .lv-track-row:hover .lv-row-actions,
-.lv-track-row.menu-open .lv-row-actions {
+.lv-track-row.menu-open .lv-row-actions,
+.lv-track-row.selected .lv-row-actions {
   opacity: 1;
 }
 
-/* Floating Liquid Glass Context Action Menu */
+/* Portaled Context Menu & Playlist Submenu */
 .lv-menu-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 9998;
+  z-index: 10010;
 }
 
 .lv-menu {
   position: fixed;
-  z-index: 9999;
-  min-width: 210px;
+  z-index: 10020;
+  min-width: 224px;
+  max-width: 270px;
   padding: 5px;
   border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.lv-submenu {
+  position: fixed;
+  z-index: 10030;
+  width: 268px;
+  max-height: 360px;
+  padding: 6px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lv-submenu-list {
+  overflow-y: auto;
+  max-height: 256px;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -940,12 +1505,22 @@
   transition: background 0.12s;
 }
 
-.lv-menu-item:hover {
+.lv-menu-item:hover:not(:disabled),
+.lv-menu-item.active {
   background: var(--lv-accent-soft);
+}
+
+.lv-menu-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .lv-menu-item.danger {
   color: var(--lv-danger);
+}
+
+.lv-menu-item.danger:hover:not(:disabled) {
+  background: rgba(255, 69, 58, 0.14);
 }
 
 .lv-menu-sep {
@@ -954,13 +1529,14 @@
   background: var(--lv-hairline);
 }
 
-/* Modal */
+/* Modals (Portaled into document.body) */
 .lv-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 9999;
-  background: rgba(0, 0, 0, 0.48);
+  z-index: 10000;
+  background: rgba(0, 0, 0, 0.52);
   backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -968,18 +1544,264 @@
 }
 
 .lv-modal {
-  width: min(600px, 95vw);
+  width: min(640px, 94vw);
   max-height: 86vh;
   overflow-y: auto;
   padding: 24px 26px;
 }
 
-/* Floating Preview Mini-Player */
+.lv-modal-wide {
+  width: min(880px, 95vw);
+}
+
+/* Artwork Search Grid inside Edit Modal */
+.lv-art-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.lv-art-pick {
+  padding: 4px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background: var(--lv-surface);
+  cursor: pointer;
+  text-align: left;
+  color: var(--lv-text);
+  transition: border-color 0.14s, transform 0.12s;
+}
+
+.lv-art-pick:hover {
+  transform: translateY(-1px);
+  border-color: var(--lv-hairline);
+}
+
+.lv-art-pick.selected {
+  border-color: var(--lv-accent);
+  background: var(--lv-accent-soft);
+}
+
+.lv-art-pick img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 7px;
+  object-fit: cover;
+  display: block;
+}
+
+/* AI Review Diff Cards */
+.lv-diff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding-right: 4px;
+  margin: 14px 0;
+}
+
+.lv-diff-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--lv-surface);
+  border: 1px solid var(--lv-hairline);
+}
+
+.lv-diff-card.selected {
+  border-color: rgba(var(--spice-rgb-button, 250, 45, 72), 0.4);
+  background: rgba(var(--spice-rgb-button, 250, 45, 72), 0.06);
+}
+
+.lv-diff-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.lv-diff-old {
+  color: var(--lv-subtext);
+  text-decoration: line-through;
+  opacity: 0.78;
+}
+
+.lv-diff-new {
+  color: var(--lv-success);
+  font-weight: 600;
+}
+
+/* AI Hint Bar, Ranked Metadata Choices & Ranked Cover Art Picker */
+.lv-hint-box {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.lv-rank-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+
+.lv-rank-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--lv-hairline);
+  background: var(--lv-surface);
+  color: var(--lv-text);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+  text-align: left;
+}
+
+.lv-rank-pill:hover {
+  background: var(--lv-surface-hover);
+}
+
+.lv-rank-pill.active {
+  background: var(--lv-accent-soft);
+  border-color: var(--lv-accent);
+  color: var(--lv-text);
+  font-weight: 600;
+}
+
+.lv-rank-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(var(--spice-rgb-text, 255, 255, 255), 0.12);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.lv-rank-pill.active .lv-rank-num {
+  background: var(--lv-accent);
+  color: #ffffff;
+}
+
+.lv-art-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 6px 0 4px;
+  margin-top: 6px;
+}
+
+.lv-art-choice {
+  position: relative;
+  width: 84px;
+  flex-shrink: 0;
+  padding: 4px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background: var(--lv-surface);
+  color: var(--lv-text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s, transform 0.12s, background 0.14s;
+}
+
+.lv-art-choice:hover {
+  border-color: var(--lv-hairline);
+  transform: translateY(-1px);
+}
+
+.lv-art-choice.selected {
+  border-color: var(--lv-accent);
+  background: var(--lv-accent-soft);
+}
+
+.lv-art-choice img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 6px;
+  object-fit: cover;
+  display: block;
+}
+
+.lv-art-choice-badge {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  backdrop-filter: blur(6px);
+}
+
+.lv-art-choice-src {
+  font-size: 9.5px;
+  color: var(--lv-subtext);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lv-inline-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.14);
+}
+
+/* Artist Merge Chips */
+.lv-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.lv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--lv-surface);
+  border: 1px solid var(--lv-hairline);
+  font-size: 12px;
+  color: var(--lv-text);
+  cursor: pointer;
+}
+
+.lv-chip.selected {
+  background: var(--lv-accent-soft);
+  border-color: var(--lv-accent);
+  color: var(--lv-accent);
+  font-weight: 600;
+}
+
+/* Floating Preview Mini-Player (Fallback only for non-Spotify files) */
 .lv-preview-dock {
   position: fixed;
   right: 22px;
-  bottom: 98px;
-  z-index: 900;
+  bottom: 102px;
+  z-index: 950;
   width: min(360px, calc(100vw - 44px));
   padding: 12px 14px;
   display: flex;
@@ -1008,10 +1830,9 @@
 
 @media (max-width: 960px) {
   .lv-track-row {
-    grid-template-columns: 26px 40px 1.6fr 110px 64px;
+    grid-template-columns: 32px minmax(160px, 2fr) 104px 48px 40px;
   }
-  .lv-col-album,
-  .lv-col-dur {
+  .lv-col-album {
     display: none;
   }
 }
