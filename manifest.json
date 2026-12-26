@@ -1,0 +1,50 @@
+[
+  {
+    "name": "Apple Music Liquid Glass Pro",
+    "description": "macOS Tahoe / iOS 26 Liquid Glass for Spotify: Dark Graphite & Light Frosted modes, 16 schemes (8 Apple accents), floating glass player capsule, and Control Center appearance popover.",
+    "preview": "images/preview.png",
+    "readme": "README.md",
+    "usercss": "themes/AppleMusicLiquidGlassPro/user.css",
+    "schemes": "themes/AppleMusicLiquidGlassPro/color.ini",
+    "include": [
+      "https://cdn.jsdelivr.net/gh/mujtaba-jpj/spicetify-local-vault-liquid-glass@main/themes/AppleMusicLiquidGlassPro/theme.js"
+    ],
+    "authors": [
+      {
+        "name": "Mujtaba Abbas",
+        "url": "https://github.com/mujtaba-jpj"
+      }
+    ],
+    "tags": [
+      "liquid-glass",
+      "apple-music",
+      "dark",
+      "light",
+      "glass",
+      "glassmorphism",
+      "frosted",
+      "blur",
+      "macos"
+    ]
+  },
+  {
+    "name": "Local Vault",
+    "description": "macOS local music manager, link downloader (YouTube, SoundCloud, Bandcamp), automatic AI metadata & cover art tagger, native WAV artwork embedding, and Spotify Cloud Import integration.",
+    "preview": "images/local-vault-dark.png",
+    "readme": "README.md",
+    "authors": [
+      {
+        "name": "Mujtaba Abbas",
+        "url": "https://github.com/mujtaba-jpj"
+      }
+    ],
+    "tags": [
+      "local-files",
+      "downloader",
+      "metadata",
+      "ai",
+      "library",
+      "macos"
+    ]
+  }
+]

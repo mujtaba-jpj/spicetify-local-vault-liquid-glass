@@ -1,52 +1,124 @@
-# Spicetify Local Vault + Apple Music Liquid Glass Pro
+<div align="center">
 
-Two Spicetify upgrades built for macOS:
+<img src="images/preview.png" alt="Apple Music Liquid Glass Pro — Dark Graphite & Light Frosted Liquid Glass theme for Spotify" width="100%">
 
-## 1. Local Vault (Custom App + Companion Service + Quick-Drop Extension)
+# Apple Music Liquid Glass Pro + Local Vault
 
-A Spotify-native **Custom App** (`spicetify-apps/local-vault/`) paired with a zero-dependency Python 3 companion daemon (`local-vault-companion/`) powered by `yt-dlp` and `ffmpeg`/`ffprobe`, plus an optional global drag-and-drop extension (`spicetify-extensions/local-vault-quickdrop.js`).
+**macOS Tahoe / iOS 26 Liquid Glass for Spotify — paired with a lightweight local music & link manager.**
 
-### Highlights
-- **Drop or Paste Any Link**: YouTube, YouTube Music, SoundCloud, Bandcamp, Mixcloud, Vimeo, and full playlists/albums.
-- **Shows Best Available Format + Full Format Control**:
-  - Automatically probes the source URL and shows the exact highest-quality audio stream available (codec, bitrate, sample rate, estimated size).
-  - Lets you choose between **Best for Spotify (Auto M4A/MP3)**, **Best Original Source (Untouched Raw)**, **M4A (AAC)**, **MP3 (320 kbps)**, **WAV (Uncompressed)**, and **FLAC (Lossless)** — clearly badged for Spotify native compatibility vs. lossless archive.
-- **Pre-Download Tagging & Artwork**: Auto-cleans YouTube title noise, square-crops and embeds crisp cover art, and writes ID3/MP4/Vorbis tags before saving into your Spotify Local Files folder.
-- **Improved Local Files Manager**:
-  - Browse by **Albums** (with full Album Detail view & album-wide editing), **Artists** (with Artist Detail view), **All Tracks** (sortable, filterable by `Needs Metadata`, `Non-Spotify Format`, `Lossless`), and **Folders**.
-  - **Lossless Metadata & Cover Art Editor**: Single-track and multi-track **Batch Editing** (with URL or image upload cover replacement using `ffmpeg -c:a copy`).
-  - **Native Spotify Playback + Fallback Preview**: Matches local files to `spotify:local:...` URIs via `Spicetify.Platform.LocalFilesAPI` for direct Spotify playback & queueing, with a floating audio preview player and 1-click **Convert to Spotify M4A** for FLAC/WAV/unindexed files.
-  - **Auto-Organize & Safe Delete**: Organize files into `Artist/Album/Track` folders, reveal in Finder, or move safely to macOS Trash.
+<p>
+  <img src="https://img.shields.io/badge/platform-macOS%20(theme%20cross--platform)-1C1C1E?style=flat-square" alt="Platform">
+  <img src="https://img.shields.io/badge/Spicetify-2.46%2B-FA2D48?style=flat-square" alt="Spicetify 2.46+">
+  <img src="https://img.shields.io/badge/schemes-16%20(Dark%20%26%20Light)-FA2D48?style=flat-square" alt="16 Color Schemes">
+  <img src="https://img.shields.io/badge/companion-Python%20stdlib%20only-30D158?style=flat-square" alt="Zero-Dependency Python Companion">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5E5CE6?style=flat-square" alt="MIT License"></a>
+</p>
+
+</div>
 
 ---
 
-## 2. Apple Music Liquid Glass Pro (`themes/AppleMusicLiquidGlassPro/`)
+## Demo
 
-A local overhaul inspired by `Raitofod/spicetify-apple-music-liquid-glass` (inspected locally without touching or contributing to the upstream repo), re-engineered with authentic macOS Tahoe / iOS 26 Liquid Glass depth and cross-view consistency.
-
-### What Was Upgraded
-- **True Optical Liquid Glass Material System**: Replaced weak `4px` blur and hardcoded white-only rims with dual-mode Dark & Light Fresnel specular rims, optical hairlines, and `28px–40px` saturated frosted depth.
-- **Interactive Pointer-Tracked Specular Lighting**: Light subtly glides across floating glass capsules (Now Playing pill, topbar capsules, control popover) as your cursor moves.
-- **Subtle Ambient Album-Art Aura**: Soft, ultra-blurred album artwork gently illuminates behind translucent glass sidebars and floating pills (toggleable on/off).
-- **Control-Center Appearance Popover**: Topbar popover with **8 Apple Accents** (Red, Pink, Orange, Blue, Indigo, Purple, Teal, Green), **Glass Clarity** switcher (`Liquid` / `Frosted` / `Clear`), and **Ambient Album Aura** toggle alongside the Light/Dark switcher.
-- **Cross-View Consistency Fixes**:
-  - Translucent frosted sidebars instead of flat opaque slabs, with Apple Music accent-pill active selection.
-  - Strict concentric radii (`26px` player pill + `12px` artwork).
-  - Search pill retains its specular rim on focus + readable high-blur search dropdown.
-  - Consistent frosted glass cards, secondary buttons, sticky tracklist headers, context menus (with macOS Tahoe accent hover pills), dialogs, tooltips, toasts, and seamless harmony with **Local Vault**.
+<div align="center">
+  <img src="images/demo.webp" alt="Local Vault demo: paste a YouTube link, inspect formats, auto AI-tag album and cover art, download, and play natively in Spotify" width="100%">
+  <br><sub>Paste a link → inspect formats &amp; auto AI-tag with cover art → download → play natively in Spotify (recorded live on macOS, download sped up)</sub>
+</div>
 
 ---
 
-## Quick Install
+## Gallery
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="images/dark-artist.png" alt="Apple Music Liquid Glass Pro — Dark Graphite Artist Page with Immersive Hero Gradient" width="100%">
+      <br><sub><b>Dark Graphite</b> — Immersive artist hero gradient &amp; floating glass player</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="images/light-album.png" alt="Apple Music Liquid Glass Pro — Light Frosted Album Page" width="100%">
+      <br><sub><b>Light Frosted</b> — Crisp frosted glass capsules &amp; luminous light mode</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="images/local-vault-dark.png" alt="Local Vault Tracks view in Dark Graphite showing Imported badges and audio formats" width="100%">
+      <br><sub><b>Local Vault · Dark Graphite</b> — Tracks, Spotify Cloud Import badges &amp; audio quality</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="images/local-vault-tracks.png" alt="Local Vault Tracks view in Light Frosted showing Imported badges and audio formats" width="100%">
+      <br><sub><b>Local Vault · Light Frosted</b> — Seamless theme harmony in both modes</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="images/local-vault-album-dark.png" alt="Local Vault Album Detail view in Dark Graphite" width="100%">
+      <br><sub><b>Local Vault · Albums</b> — Unified multi-artist albums &amp; synced cover art</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="images/local-vault-artist.png" alt="Local Vault Artist page showing artist portrait, unified albums, and tracks" width="100%">
+      <br><sub><b>Local Vault · Artists</b> — Artist portraits, discography &amp; lossless tags</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## What's Included
+
+### 1. Apple Music Liquid Glass Pro (Theme)
+A ground-up Liquid Glass theme for Spotify inspired by macOS Tahoe and Apple Music, engineered for crisp readability in both Dark Graphite and Light Frosted modes.
+
+- **Dark Graphite & Light Frosted:** Switch live anytime from the top-left sun/moon button — your accent preference is saved per mode.
+- **Control Center Appearance Popover:** Click the colored glass dot in the top-right capsule to customize:
+  - **8 Apple Accents** across **16 schemes** (Red, Pink, Orange, Blue, Indigo, Purple, Teal, Green)
+  - **Glass Clarity** presets (`Liquid`, `Frosted`, `Clear`)
+  - **Artist Hero Gradient** toggle for immersive artist headers
+  - **Player Buttons** toggles (Lyrics, Queue, Connect, Fullscreen, Miniplayer) with automatic capsule rebalancing
+- **Floating Liquid Glass Player:** Concentric `26px` capsule with `12px` artwork, pointer-tracked specular rims, and pages scrolling cleanly underneath.
+- **Fast & Consistent:** Cleanly unified glass tooltips, menus, search pills, and dialogs with lightweight DOM observers that ignore playback timer ticks.
+
+### 2. Local Vault (macOS Custom App + Companion + Extension)
+A native-feeling local audio library, link downloader, and AI tagger that plugs straight into Spotify's search bar.
+
+- **Link Downloader & Local File Drop:** Paste or drag-and-drop YouTube, SoundCloud, Bandcamp, or playlist URLs — or drop local audio files and folders (`MP3`, `M4A`, `WAV`, `FLAC`, `AIFF`, `OGG`, `OPUS`). Shows exact source audio quality and converts to Spotify-native `M4A`/`MP3` or lossless `WAV`/`FLAC`.
+- **Automatic AI Tagging & Cover Art:** Auto-tags downloads and dropped files using your choice of free cloud AI (Gemini, Groq, OpenRouter), local Ollama, or zero-key music databases (Genius, iTunes, Deezer, MusicBrainz). Embeds lossless tags and full-resolution square covers — including native RIFF ID3v2.3 artwork inside `.wav` files.
+- **Native Spotify Playback & Cloud Imports:** Plays tracks in exact album/artist order via Spotify's `LocalFilesAPI`, tracks and uploads songs to Spotify's Imported Library, supports Back/Forward navigation, clickable local artists across Spotify, and fixes MacBook `◀◀` / `▶▶` media-key skipping on local files.
+- **Lightweight Storage:** Never duplicates your audio files. Uses a tiny SQLite metadata index (`~100 KB`), auto-pruned 400 px Retina thumbnails, automatic staging/log cleanup, and zero idle polling — with a live **Plugin Storage** readout and **Optimize & Clean** button in Settings.
+
+---
+
+## Install
+
+### Option A — Theme Only (Spicetify Marketplace)
+1. Open **Marketplace** in Spotify → **Themes**.
+2. Search for **Apple Music Liquid Glass Pro** and click **Install**.
+3. Use the top-left sun/moon icon to switch Dark/Light and the top-right colored dot to pick accents and glass clarity.
+
+### Option B — Full Suite: Theme + Local Vault (macOS)
+Requires [Spicetify](https://spicetify.app), Python 3, `yt-dlp`, and `ffmpeg` (`brew install yt-dlp ffmpeg`).
 
 ```bash
+git clone https://github.com/mujtaba-jpj/spicetify-local-vault-liquid-glass.git
+cd spicetify-local-vault-liquid-glass
 chmod +x install.sh
 ./install.sh
 ```
 
-Options:
-- `./install.sh --link` — symlink instead of copy (live-edit friendly)
-- `./install.sh --no-agent` — skip macOS login auto-start LaunchAgent (run manually via `local-vault-companion/run.sh`)
-- `./install.sh --no-theme` — install theme files without switching your active theme
+**Installer flags:**
+- `./install.sh --link` — symlink files instead of copying (ideal for live edits)
+- `./install.sh --no-theme` — install Local Vault without switching your active Spicetify theme
+- `./install.sh --no-agent` — skip installing the macOS background LaunchAgent (run manually via `local-vault-companion/run.sh`)
 
-> **Tip:** Make sure your Local Vault download folder (default: `~/Music/Spotify Local Files`, configurable inside Local Vault → Settings via native Finder picker) is added in **Spotify → Settings → Your Library → Local Files → Add a source**.
+> **Setup tip:** In **Spotify → Settings → Your Library → Local Files**, add your Local Vault folder (default: `~/Music/Spotify Local Files`, changeable in Local Vault → Settings).
+
+### Uninstall / Revert
+```bash
+./revert.sh
+```
+
+---
+
+## Credits
+- Visual direction inspired by Apple Music & macOS Tahoe Liquid Glass, and [Raitofod/spicetify-apple-music-liquid-glass](https://github.com/Raitofod/spicetify-apple-music-liquid-glass).
+- Powered by [Spicetify](https://spicetify.app), [yt-dlp](https://github.com/yt-dlp/yt-dlp), and [FFmpeg](https://ffmpeg.org).
