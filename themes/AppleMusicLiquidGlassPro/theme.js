@@ -90,6 +90,8 @@
     tagQueued = false;
     document.querySelectorAll(COVER_SELECTOR + ":not([data-am])").forEach((img) => {
       img.dataset.am = "1";
+      // Local Vault styles its own covers cleanly; skip forced getComputedStyle walks inside it
+      if (img.classList.contains("lv-cover-img") || img.closest(".lv-root")) return;
       for (let el = img, i = 0; el && i < 3; el = el.parentElement, i++) {
         const rad = getComputedStyle(el).borderRadius;
         if (COVER_RADII.has(rad)) el.classList.add("am-r12");
@@ -99,6 +101,7 @@
 
   // Cleanly style Home's sticky filter-chips bar (All / Music / Audiobooks) and kill Spotify's dynamic green/olive wash
   function clearHomeTintBars() {
+    if (document.documentElement.classList.contains("am-local-vault")) return;
     const mainView = document.getElementById("main-view");
     const main = mainView?.querySelector("main");
     if (!mainView || !main) return;
@@ -160,7 +163,10 @@
 
   // Detect expanded Cover Art lightbox dialogs (like clicking an album cover) so we don't box them in a glass sheet
   function tagImageModals() {
-    document.querySelectorAll('[role="dialog"], .GenericModal').forEach((dlg) => {
+    const dialogs = document.querySelectorAll('[role="dialog"], .GenericModal');
+    if (!dialogs.length) return;
+    dialogs.forEach((dlg) => {
+      if (dlg.classList.contains("lv-modal") || dlg.closest(".lv-portal")) return;
       const shouldTag =
         !dlg.querySelector("input, textarea, select, form") &&
         (() => {
@@ -353,12 +359,17 @@
   }
 
   function syncTopBar(bg) {
-    if (document.documentElement.classList.contains("am-main-scrolled")) {
-      bg.parentElement?.style.setProperty("--am-tb", "1");
-      return;
+    const parent = bg.parentElement;
+    if (!parent) return;
+    const nextVal = document.documentElement.classList.contains("am-main-scrolled")
+      ? "1"
+      : (() => {
+          const op = parseFloat(bg.style.opacity);
+          return Number.isNaN(op) ? "0" : String(Math.min(1, op * 2.6));
+        })();
+    if (parent.style.getPropertyValue("--am-tb") !== nextVal) {
+      parent.style.setProperty("--am-tb", nextVal);
     }
-    const op = parseFloat(bg.style.opacity);
-    bg.parentElement?.style.setProperty("--am-tb", Number.isNaN(op) ? "0" : String(Math.min(1, op * 2.6)));
   }
 
   // Tail spacer calculation so every scroll column ends cleanly above the floating capsule
@@ -450,12 +461,39 @@
     }
   }
 
-  new MutationObserver(() => {
-    if (!tagQueued) {
+  new MutationObserver((mutations) => {
+    let needsCoverTag = false;
+    let needsViewSync = false;
+    for (const m of mutations) {
+      const t = m.target;
+      if (
+        t?.id === "lv-nav-tooltip" ||
+        t?.closest?.('[data-testid="playback-position"], [data-testid="playback-duration"], .lv-eq')
+      ) {
+        continue;
+      }
+      for (const n of m.addedNodes) {
+        if (n.nodeType === 1) {
+          needsViewSync = true;
+          if (n.tagName === "IMG" || n.querySelector?.("img")) needsCoverTag = true;
+          break;
+        }
+      }
+      if (!needsViewSync) {
+        for (const n of m.removedNodes) {
+          if (n.nodeType === 1) {
+            needsViewSync = true;
+            break;
+          }
+        }
+      }
+      if (needsCoverTag && needsViewSync) break;
+    }
+    if (needsCoverTag && !tagQueued) {
       tagQueued = true;
       requestAnimationFrame(tagCovers);
     }
-    queueViews();
+    if (needsViewSync) queueViews();
   }).observe(document.body, { childList: true, subtree: true });
 
   // ONLY watch style attribute for topBar fade — NEVER watch class on document.body (causes sync mutation storms!)

@@ -1638,12 +1638,6 @@ html.am-main-scrolled .main-topBar-container::before {
   --generic-tooltip-background-color: transparent !important;
 }
 
-#hover-or-focus-tooltip {
-  display: block;
-  margin: -4px -8px;
-  padding: 5px 10px;
-}
-
 #context-menu > .main-contextMenu-tippy,
 .main-contextMenu-tippy {
   display: inline-block;
@@ -1662,6 +1656,22 @@ html.am-main-scrolled .main-topBar-container::before {
   color: var(--spice-text) !important;
 }
 
+/* Spotify 1.3.x nests #hover-or-focus-tooltip inside .main-contextMenu-tippy — keep the inner span
+   completely unstyled so tooltips render with one crisp Liquid Glass rim instead of double borders. */
+.main-contextMenu-tippy #hover-or-focus-tooltip {
+  display: inline !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: inherit !important;
+}
+
 [data-tippy-root] > .tippy-box > .tippy-content {
   padding: 5px 10px;
   font-size: 12px;
@@ -1670,8 +1680,8 @@ html.am-main-scrolled .main-topBar-container::before {
   white-space: nowrap;
 }
 
-#hover-or-focus-tooltip,
-[data-tippy-root] > div:not([id]),
+#hover-or-focus-tooltip:not(.main-contextMenu-tippy *),
+[data-tippy-root] > div:not([id]):not([style*="contents"]),
 .notistack-Snackbar [role="alert"] > div {
   background-color: var(--am-glass-sheet) !important;
   background-image: var(--am-sheen) !important;
@@ -1682,8 +1692,8 @@ html.am-main-scrolled .main-topBar-container::before {
   color: var(--spice-text) !important;
 }
 
-#hover-or-focus-tooltip,
-[data-tippy-root] > div:not([id]) {
+#hover-or-focus-tooltip:not(.main-contextMenu-tippy *),
+[data-tippy-root] > div:not([id]):not([style*="contents"]) {
   border-radius: var(--am-radius-s) !important;
 }
 
@@ -1692,7 +1702,7 @@ html.am-main-scrolled .main-topBar-container::before {
 }
 
 #hover-or-focus-tooltip *,
-[data-tippy-root] > div:not([id]) *,
+[data-tippy-root] > div:not([id]):not([style*="contents"]) *,
 .notistack-Snackbar [role="alert"] > div * {
   color: inherit !important;
 }

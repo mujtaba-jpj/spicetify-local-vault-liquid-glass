@@ -31,7 +31,7 @@ from config import CONFIG_DIR
 USER_AGENT = "SpicetifyLocalVault/1.2 (https://github.com/mujtaba-jpj/spicetify-local-vault-liquid-glass)"
 METADATA_CACHE_FILE = CONFIG_DIR / "metadata-cache.json"
 CACHE_TTL_SEC = 7 * 24 * 3600  # 7 days
-MAX_DISK_CACHE_ENTRIES = 1600
+MAX_DISK_CACHE_ENTRIES = 600
 
 GENERIC_ARTISTS = {
     "",
@@ -79,6 +79,7 @@ _AI_RESPONSE_CACHE: dict[str, dict[str, Any]] = {}
 _GEMINI_MODELS_CACHE: list[str] = []
 _DISK_CACHE: dict[str, dict[str, Any]] = {}
 _DISK_CACHE_LOADED = False
+_CACHE_FLUSH_TIMER: threading.Timer | None = None
 _CACHE_HITS = 0
 _LAST_MB_CALL = 0.0
 
@@ -178,9 +179,19 @@ def _load_disk_cache() -> None:
 
 
 def _save_disk_cache() -> None:
+    global _CACHE_FLUSH_TIMER
     with _CACHE_LOCK:
+        _CACHE_FLUSH_TIMER = None
         try:
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            now = time.time()
+            # Drop expired entries before writing
+            expired_keys = [
+                k for k, v in _DISK_CACHE.items()
+                if not isinstance(v, dict) or (now - float(v.get("ts", 0))) >= CACHE_TTL_SEC
+            ]
+            for k in expired_keys:
+                _DISK_CACHE.pop(k, None)
             if len(_DISK_CACHE) > MAX_DISK_CACHE_ENTRIES:
                 # Keep newest entries
                 newest = sorted(_DISK_CACHE.items(), key=lambda kv: float(kv[1].get("ts", 0)), reverse=True)
@@ -189,7 +200,7 @@ def _save_disk_cache() -> None:
             fd, tmp = tempfile.mkstemp(dir=str(CONFIG_DIR), prefix=".mcache.", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    fh.write(json.dumps(_DISK_CACHE, ensure_ascii=False))
+                    fh.write(json.dumps(_DISK_CACHE, ensure_ascii=False, separators=(",", ":")))
                 os.replace(tmp, METADATA_CACHE_FILE)
             finally:
                 if os.path.exists(tmp):
@@ -199,6 +210,62 @@ def _save_disk_cache() -> None:
                         pass
         except Exception:
             pass
+
+
+def _schedule_disk_cache_flush(delay: float = 1.2) -> None:
+    global _CACHE_FLUSH_TIMER
+    with _CACHE_LOCK:
+        if _CACHE_FLUSH_TIMER is not None:
+            return
+        timer = threading.Timer(delay, _save_disk_cache)
+        timer.daemon = True
+        _CACHE_FLUSH_TIMER = timer
+        timer.start()
+
+
+def prune_metadata_cache(clear_all: bool = False, release_memory: bool = False) -> dict[str, Any]:
+    """Prune expired/excess metadata cache entries (or clear everything) and rewrite compactly."""
+    global _DISK_CACHE_LOADED, _CACHE_FLUSH_TIMER
+    before_bytes = METADATA_CACHE_FILE.stat().st_size if METADATA_CACHE_FILE.exists() else 0
+    was_loaded = _DISK_CACHE_LOADED
+    _load_disk_cache()
+    with _CACHE_LOCK:
+        if _CACHE_FLUSH_TIMER is not None:
+            _CACHE_FLUSH_TIMER.cancel()
+            _CACHE_FLUSH_TIMER = None
+        before_entries = len(_DISK_CACHE)
+        if clear_all:
+            _DISK_CACHE.clear()
+            _ITUNES_CACHE.clear()
+            _GENIUS_CACHE.clear()
+            _DEEZER_CACHE.clear()
+            _CAA_CACHE.clear()
+            _WEB_ART_CACHE.clear()
+            _ARTIST_PORTRAIT_CACHE.clear()
+            _MB_ALIAS_CACHE.clear()
+            _AI_RESPONSE_CACHE.clear()
+            _DISK_CACHE_LOADED = False
+            try:
+                METADATA_CACHE_FILE.unlink(missing_ok=True)
+            except OSError:
+                pass
+            after_bytes = METADATA_CACHE_FILE.stat().st_size if METADATA_CACHE_FILE.exists() else 0
+            return {
+                "entries_before": before_entries,
+                "entries_after": 0,
+                "reclaimed_bytes": max(0, before_bytes - after_bytes),
+            }
+        _save_disk_cache()
+        after_entries = len(_DISK_CACHE)
+        if release_memory and not was_loaded:
+            _DISK_CACHE.clear()
+            _DISK_CACHE_LOADED = False
+    after_bytes = METADATA_CACHE_FILE.stat().st_size if METADATA_CACHE_FILE.exists() else 0
+    return {
+        "entries_before": before_entries,
+        "entries_after": after_entries,
+        "reclaimed_bytes": max(0, before_bytes - after_bytes),
+    }
 
 
 def _cache_get(key: str) -> tuple[bool, Any]:
@@ -226,7 +293,7 @@ def _cache_set(key: str, val: Any, flush_async: bool = False) -> None:
     with _CACHE_LOCK:
         _DISK_CACHE[key] = {"ts": time.time(), "val": val}
     if flush_async:
-        threading.Thread(target=_save_disk_cache, daemon=True).start()
+        _schedule_disk_cache_flush()
 
 
 def _parse_retry_after(exc: urllib.error.HTTPError) -> float | None:
@@ -2079,6 +2146,8 @@ def analyze_tracks(
     fetch_artwork: bool | None = None,
     user_hint: str = "",
     track_hints: dict[str, str] | None = None,
+    always_fetch_artwork: bool = False,
+    treat_single_as_unknown: bool = False,
 ) -> dict[str, Any]:
     """Analyze tracks and return reviewable ranked diffs + ranked artwork candidates (zero disk writes)."""
     aliases: dict[str, str] = dict(cfg.get("artist_aliases") or {})
@@ -2106,6 +2175,8 @@ def analyze_tracks(
     proposals: dict[str, dict[str, Any]] = {}
     for t in target_tracks:
         sug, reasons = _heuristic_suggest(t, known_artists_lower, aliases)
+        if treat_single_as_unknown and (sug.get("album") or "").strip().lower() in {"single", "singles"}:
+            sug["album"] = "Unknown Album"
         t_hint = clean_track_hints.get(t["id"], "")
         combined_hint = " ".join(p for p in (clean_user_hint, t_hint) if p).strip()
         proposals[t["id"]] = {
@@ -2328,7 +2399,7 @@ def analyze_tracks(
                         prop["source"] = "itunes"
                         prop["confidence"] = "high" if it_hit["score"] >= 0.85 else "medium"
 
-            if want_art and (not t.get("has_artwork") or bool(prop["hint"])):
+            if want_art and (always_fetch_artwork or not t.get("has_artwork") or bool(prop["hint"])):
                 queries = list(prop["artwork_queries"])
                 if prop["hint"] and len(prop["hint"]) <= 80 and not queries:
                     queries.append(prop["hint"])
@@ -2386,7 +2457,7 @@ def analyze_tracks(
             f for f in ("title", "artist", "album", "album_artist", "year", "genre")
             if (sug.get(f) or "").strip() != (current.get(f) or "").strip()
         ]
-        if prop["suggested_artwork_url"] and (not t.get("has_artwork") or bool(prop["hint"])):
+        if prop["suggested_artwork_url"] and (always_fetch_artwork or not t.get("has_artwork") or bool(prop["hint"])):
             changed_fields.append("artwork")
 
         cands = prop["candidates"] or [

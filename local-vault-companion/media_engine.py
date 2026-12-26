@@ -25,6 +25,11 @@ from config import ART_CACHE_DIR, AUDIO_EXTENSIONS, CONFIG_DIR, SPOTIFY_NATIVE_E
 STAGING_DIR = CONFIG_DIR / "staging"
 _SAFE_STAGE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{4,48}$")
 MAX_IMPORT_FILE_BYTES = 500 * 1024 * 1024  # 500 MB per dropped audio file
+ART_THUMB_MAX_PX = 400
+ART_THUMB_QUALITY = 4
+ART_EMBED_MAX_PX = 1000
+ART_EMBED_QUALITY = 2
+MAX_FINISHED_DOWNLOAD_JOBS = 30
 
 YT_DLP_BIN = shutil.which("yt-dlp") or "/opt/homebrew/bin/yt-dlp"
 FFMPEG_BIN = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
@@ -562,17 +567,19 @@ def save_artist_portrait(
     fallback_artwork_url: str | None = None,
     reject_blank: bool = False,
 ) -> Path | None:
-    """Download/decode and square-crop an artist portrait into ART_CACHE_DIR."""
+    """Download/decode and square-crop an artist portrait into ART_CACHE_DIR (compact Retina thumbnail)."""
     art_file = _prepare_artwork_file(
         artwork_url=artwork_url,
         artwork_base64=artwork_base64,
         fallback_artwork_url=fallback_artwork_url,
+        max_size=ART_THUMB_MAX_PX,
+        quality=ART_THUMB_QUALITY,
     )
     if not art_file:
         return None
     try:
-        # Auto-fetch guard: solid-color placeholders (e.g. Donda black square) compress to <18KB at q:v 2
-        if reject_blank and art_file.stat().st_size < 18000:
+        # Auto-fetch guard: solid-color placeholders (e.g. Donda black square) compress to <4.5KB at 400px q:v 4
+        if reject_blank and art_file.stat().st_size < 4500:
             return None
         ART_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         dest = get_artist_portrait_path(artist_name)
@@ -584,13 +591,145 @@ def save_artist_portrait(
         art_file.unlink(missing_ok=True)
 
 
+def _read_jpeg_dimensions(image_path: Path) -> tuple[int, int] | None:
+    """Fast pure-Python JPEG SOF width/height reader (0 subprocesses, avoids generational re-encoding)."""
+    try:
+        with image_path.open("rb") as fh:
+            if fh.read(2) != b"\xff\xd8":
+                return None
+            while True:
+                b = fh.read(1)
+                if not b:
+                    return None
+                while b != b"\xff":
+                    b = fh.read(1)
+                    if not b:
+                        return None
+                while b == b"\xff":
+                    b = fh.read(1)
+                    if not b:
+                        return None
+                marker = b[0]
+                if marker in (0xD8, 0xD9, 0x01) or (0xD0 <= marker <= 0xD7):
+                    continue
+                if marker == 0xDA:  # Start of Scan
+                    return None
+                seg_len_bytes = fh.read(2)
+                if len(seg_len_bytes) < 2:
+                    return None
+                seg_len = struct.unpack(">H", seg_len_bytes)[0]
+                if seg_len < 2:
+                    return None
+                # SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
+                if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    sof = fh.read(5)
+                    if len(sof) < 5:
+                        return None
+                    height, width = struct.unpack(">HH", sof[1:5])
+                    return int(width), int(height)
+                fh.seek(seg_len - 2, os.SEEK_CUR)
+    except OSError:
+        return None
+
+
+def compact_jpeg_image(
+    image_path: str | Path,
+    max_size: int = ART_THUMB_MAX_PX,
+    quality: int = ART_THUMB_QUALITY,
+) -> int:
+    """Re-encode an oversized (>max_size px) cached JPEG down to Retina thumbnail dimensions.
+
+    Checks JPEG pixel dimensions in pure Python first so already-compact thumbnails are
+    never re-encoded again (zero generational quality loss & zero ffmpeg calls).
+    """
+    path = Path(image_path)
+    if not path.exists() or not path.is_file():
+        return 0
+    dims = _read_jpeg_dimensions(path)
+    if dims is not None and max(dims) <= int(max_size):
+        return 0
+    try:
+        before_size = path.stat().st_size
+    except OSError:
+        return 0
+    tmp = path.with_suffix(".compact.tmp.jpg")
+    try:
+        cmd = [
+            FFMPEG_BIN,
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(path),
+            "-vframes",
+            "1",
+            "-vf",
+            f"scale='min({int(max_size)},iw)':-2",
+            "-q:v",
+            str(int(quality)),
+            str(tmp),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, timeout=15)
+        if proc.returncode == 0 and tmp.exists():
+            after_size = tmp.stat().st_size
+            if 0 < after_size < before_size:
+                os.replace(tmp, path)
+                return before_size - after_size
+        tmp.unlink(missing_ok=True)
+        return 0
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        return 0
+
+
 def get_artwork_cache_path(track_id: str, mtime_ns: int) -> Path:
     key = hashlib.sha1(f"{track_id}:{mtime_ns}".encode()).hexdigest()[:20]
     return ART_CACHE_DIR / f"{key}.jpg"
 
 
+def extract_full_artwork_temp(file_path: str | Path) -> tuple[Path | None, bool]:
+    """Extract full-resolution embedded cover art to a temp file for lossless embedding onto audio files.
+
+    Returns (path, should_unlink). Keeps art-cache/ clean and avoids shrinking embedded covers.
+    """
+    path = Path(file_path)
+    custom_art = get_custom_artwork_path(path)
+    if custom_art.exists() and custom_art.stat().st_size > 0:
+        return custom_art, False
+
+    fd, tmp_name = tempfile.mkstemp(prefix="lv_art_full_", suffix=".jpg")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    cmd = [
+        FFMPEG_BIN,
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        str(path),
+        "-an",
+        "-vframes",
+        "1",
+        "-vf",
+        f"scale='min({ART_EMBED_MAX_PX},iw)':-2",
+        "-q:v",
+        str(ART_EMBED_QUALITY),
+        str(tmp_path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, timeout=15)
+    if proc.returncode == 0 and tmp_path.exists() and tmp_path.stat().st_size > 0:
+        return tmp_path, True
+
+    tmp_path.unlink(missing_ok=True)
+    for candidate_name in ("cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "artwork.jpg"):
+        candidate = path.parent / candidate_name
+        if candidate.exists():
+            return candidate, False
+    return None, False
+
+
 def extract_embedded_artwork(file_path: str | Path, track_id: str, mtime_ns: int) -> Path | None:
-    """Extract embedded cover art to cache JPEG, or return custom/folder cover image if present."""
+    """Extract embedded cover art to a compact Retina UI cache JPEG, or return custom/folder cover image."""
     ART_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     path = Path(file_path)
     custom_art = get_custom_artwork_path(path)
@@ -612,9 +751,9 @@ def extract_embedded_artwork(file_path: str | Path, track_id: str, mtime_ns: int
         "-vframes",
         "1",
         "-vf",
-        "scale='min(600,iw)':-2",
+        f"scale='min({ART_THUMB_MAX_PX},iw)':-2",
         "-q:v",
-        "3",
+        str(ART_THUMB_QUALITY),
         str(tmp_path),
     ]
     proc = subprocess.run(cmd, capture_output=True, timeout=15)
@@ -656,6 +795,8 @@ def _prepare_artwork_file(
     artwork_base64: str | None = None,
     fallback_artwork_url: str | None = None,
     artwork_path: str | Path | None = None,
+    max_size: int = ART_EMBED_MAX_PX,
+    quality: int = ART_EMBED_QUALITY,
 ) -> Path | None:
     """Download, decode, or read local artwork and normalize to a crisp square-cropped JPEG."""
     raw_tmp = None
@@ -700,8 +841,8 @@ def _prepare_artwork_file(
         os.close(out_fd)
         out_path = Path(out_name)
 
-        # Center-crop to square (ideal for YouTube 16:9 thumbnails -> crisp album covers!) & cap at 1000px
-        crop_filter = "crop='min(iw,ih)':'min(iw,ih)',scale='min(1000,iw)':-2"
+        # Center-crop to square (ideal for YouTube 16:9 thumbnails -> crisp album covers!) & cap at max_size
+        crop_filter = f"crop='min(iw,ih)':'min(iw,ih)',scale='min({int(max_size)},iw)':-2"
         cmd = [
             FFMPEG_BIN,
             "-y",
@@ -712,7 +853,7 @@ def _prepare_artwork_file(
             "-vf",
             crop_filter,
             "-q:v",
-            "2",
+            str(int(quality)),
             str(out_path),
         ]
         proc = subprocess.run(cmd, capture_output=True, timeout=20)
@@ -799,14 +940,18 @@ def _write_wav_id3v2_metadata(path: Path, tags: dict[str, Any], art_file: Path |
         if k in merged and v is not None:
             merged[k] = v
 
-    # Resolve JPEG cover bytes: new art_file first, otherwise preserve any existing embedded/sidecar cover art
+    # Resolve JPEG cover bytes: new art_file first, otherwise preserve full-res existing cover art
     jpeg_bytes: bytes | None = None
     if art_file and art_file.exists() and art_file.stat().st_size > 0:
         jpeg_bytes = art_file.read_bytes()
     else:
-        existing_art = extract_embedded_artwork(path, hashlib.sha1(str(path).encode()).hexdigest()[:16], cur.get("mtime_ns") or 0)
-        if existing_art and existing_art.exists() and existing_art.stat().st_size > 0:
-            jpeg_bytes = existing_art.read_bytes()
+        existing_art, should_unlink = extract_full_artwork_temp(path)
+        try:
+            if existing_art and existing_art.exists() and existing_art.stat().st_size > 0:
+                jpeg_bytes = existing_art.read_bytes()
+        finally:
+            if existing_art and should_unlink:
+                existing_art.unlink(missing_ok=True)
 
     id3_blob = _build_id3v23_tag(merged, jpeg_bytes=jpeg_bytes)
     id3_chunk = b"id3 " + struct.pack("<I", len(id3_blob)) + id3_blob + (b"\x00" if len(id3_blob) & 1 else b"")
@@ -1018,22 +1163,57 @@ def convert_audio_file(
 # Local Audio File Drag-and-Drop Staging & Import
 # ---------------------------------------------------------------------------
 
-def cleanup_stale_staging(max_age_seconds: int = 6 * 3600) -> None:
-    """Remove abandoned upload staging folders older than max_age_seconds."""
-    if not STAGING_DIR.exists():
-        return
-    cutoff = time.time() - max_age_seconds
+def _dir_tree_size_and_mtime(root: Path) -> tuple[int, float]:
+    total = 0
+    latest = 0.0
     try:
-        for child in STAGING_DIR.iterdir():
-            if not child.is_dir():
-                continue
+        latest = root.stat().st_mtime
+    except OSError:
+        return 0, 0.0
+    for dirpath, _dirnames, filenames in os.walk(root):
+        try:
+            dm = os.stat(dirpath).st_mtime
+            if dm > latest:
+                latest = dm
+        except OSError:
+            pass
+        for fname in filenames:
             try:
-                if child.stat().st_mtime < cutoff:
-                    shutil.rmtree(child, ignore_errors=True)
+                st = os.stat(os.path.join(dirpath, fname))
+                total += st.st_size
+                if st.st_mtime > latest:
+                    latest = st.st_mtime
+            except OSError:
+                continue
+    return total, latest
+
+
+def cleanup_stale_staging(max_age_seconds: int = 3600) -> dict[str, int]:
+    """Remove abandoned upload staging folders older than max_age_seconds."""
+    removed_batches = 0
+    reclaimed_bytes = 0
+    if not STAGING_DIR.exists():
+        return {"removed_batches": 0, "reclaimed_bytes": 0}
+    cutoff = time.time() - max(0, int(max_age_seconds))
+    try:
+        for child in list(STAGING_DIR.iterdir()):
+            try:
+                if child.is_dir():
+                    sz, latest_mtime = _dir_tree_size_and_mtime(child)
+                    if max_age_seconds <= 0 or latest_mtime < cutoff:
+                        shutil.rmtree(child, ignore_errors=True)
+                        removed_batches += 1
+                        reclaimed_bytes += sz
+                elif child.is_file():
+                    st = child.stat()
+                    if max_age_seconds <= 0 or st.st_mtime < cutoff:
+                        child.unlink(missing_ok=True)
+                        reclaimed_bytes += st.st_size
             except OSError:
                 continue
     except OSError:
         pass
+    return {"removed_batches": removed_batches, "reclaimed_bytes": reclaimed_bytes}
 
 
 def stage_uploaded_audio(
@@ -1114,9 +1294,9 @@ def stage_uploaded_audio(
                 "-vframes",
                 "1",
                 "-vf",
-                "scale='min(600,iw)':-2",
+                f"scale='min({ART_THUMB_MAX_PX},iw)':-2",
                 "-q:v",
-                "3",
+                str(ART_THUMB_QUALITY),
                 str(art_out),
             ]
             proc = subprocess.run(cmd, capture_output=True, timeout=15)
@@ -1295,6 +1475,9 @@ class DownloadJob:
     genre: str = ""
     track_number: int = 0
     thumbnail: str = ""
+    fallback_artwork_url: str = ""
+    raw_title: str = ""
+    auto_ai_tag: bool = False
     target_dir: str = ""
     organize_by_artist_album: bool = False
     embed_artwork: bool = True
@@ -1341,16 +1524,36 @@ class DownloadJob:
 class DownloadManager:
     """Background download queue with live progress and post-download tagging."""
 
-    def __init__(self, on_complete: Callable[[str], None] | None = None, max_workers: int = 2) -> None:
+    def __init__(
+        self,
+        on_complete: Callable[[str], None] | None = None,
+        ai_tagger: Callable[[DownloadJob], dict[str, Any] | None] | None = None,
+        max_workers: int = 2,
+    ) -> None:
         self._jobs: dict[str, DownloadJob] = {}
         self._order: list[str] = []
         self._lock = threading.Lock()
         self._sem = threading.Semaphore(max_workers)
         self._on_complete = on_complete
+        self._ai_tagger = ai_tagger
 
     def list_jobs(self) -> list[dict[str, Any]]:
         with self._lock:
             return [self._jobs[jid].to_dict() for jid in reversed(self._order) if jid in self._jobs]
+
+    def _prune_finished_jobs_locked(self) -> None:
+        active_statuses = {"queued", "downloading", "processing", "tagging"}
+        finished_ids = [
+            jid for jid in self._order if jid in self._jobs and self._jobs[jid].status not in active_statuses
+        ]
+        excess = len(finished_ids) - MAX_FINISHED_DOWNLOAD_JOBS
+        if excess > 0:
+            for jid in finished_ids[:excess]:
+                self._jobs.pop(jid, None)
+                try:
+                    self._order.remove(jid)
+                except ValueError:
+                    pass
 
     def enqueue(self, payload: dict[str, Any], cfg: dict[str, Any]) -> DownloadJob:
         job_id = uuid.uuid4().hex[:10]
@@ -1367,6 +1570,9 @@ class DownloadManager:
             genre=str(payload.get("genre") or "").strip(),
             track_number=int(payload.get("track_number") or 0),
             thumbnail=str(payload.get("thumbnail") or "").strip(),
+            fallback_artwork_url=str(payload.get("fallback_artwork_url") or "").strip(),
+            raw_title=str(payload.get("raw_title") or payload.get("title") or "").strip(),
+            auto_ai_tag=bool(payload.get("auto_ai_tag", False)),
             target_dir=str(Path(target_dir).expanduser()),
             organize_by_artist_album=bool(payload.get("organize_by_artist_album", cfg.get("organize_by_artist_album", False))),
             embed_artwork=bool(payload.get("embed_artwork", cfg.get("embed_artwork", True))),
@@ -1375,6 +1581,7 @@ class DownloadManager:
         with self._lock:
             self._jobs[job_id] = job
             self._order.append(job_id)
+            self._prune_finished_jobs_locked()
 
         thread = threading.Thread(target=self._run_job, args=(job,), daemon=True)
         thread.start()
@@ -1425,6 +1632,9 @@ class DownloadManager:
                 "genre": old.genre,
                 "track_number": old.track_number,
                 "thumbnail": old.thumbnail,
+                "fallback_artwork_url": old.fallback_artwork_url,
+                "raw_title": old.raw_title,
+                "auto_ai_tag": old.auto_ai_tag,
                 "target_dir": old.target_dir or cfg["download_dir"],
                 "organize_by_artist_album": old.organize_by_artist_album,
                 "embed_artwork": old.embed_artwork,
@@ -1619,6 +1829,33 @@ class DownloadManager:
                     raise RuntimeError("Download completed but output audio file was not found")
                 downloaded_file = max(files, key=lambda p: p.stat().st_size)
 
+                # Optional post-download AI tagging (when user queued before frontend AI finished)
+                if job.auto_ai_tag and self._ai_tagger:
+                    job.status = "tagging"
+                    job.progress = 88.0
+                    job.message = "AI tagging metadata & artwork…"
+                    try:
+                        ai_meta = self._ai_tagger(job)
+                        if isinstance(ai_meta, dict):
+                            if ai_meta.get("title"):
+                                job.title = str(ai_meta["title"]).strip()
+                            if ai_meta.get("artist"):
+                                job.artist = str(ai_meta["artist"]).strip()
+                            if ai_meta.get("album"):
+                                job.album = str(ai_meta["album"]).strip()
+                            if ai_meta.get("album_artist"):
+                                job.album_artist = str(ai_meta["album_artist"]).strip()
+                            if ai_meta.get("year"):
+                                job.year = str(ai_meta["year"]).strip()
+                            if ai_meta.get("genre"):
+                                job.genre = str(ai_meta["genre"]).strip()
+                            if ai_meta.get("artwork_url"):
+                                job.thumbnail = str(ai_meta["artwork_url"]).strip()
+                                if ai_meta.get("fallback_artwork_url"):
+                                    job.fallback_artwork_url = str(ai_meta["fallback_artwork_url"]).strip()
+                    except Exception as ai_exc:
+                        print(f"[LocalVault] Post-download AI tag skipped: {ai_exc}", flush=True)
+
                 # Move into destination folder with clean filename
                 dest_dir = self._resolve_output_dir(job)
                 stem = self._build_filename_stem(job)
@@ -1651,6 +1888,7 @@ class DownloadManager:
                             dest_path,
                             tags=tags if job.embed_metadata else {},
                             artwork_url=job.thumbnail if job.embed_artwork else None,
+                            fallback_artwork_url=(job.fallback_artwork_url or None) if job.embed_artwork else None,
                         )
                     except Exception as tag_err:
                         # Non-fatal for formats with limited tagging (e.g., WAV artwork)
@@ -1674,3 +1912,5 @@ class DownloadManager:
                     job.message = f"Error: {exc}"
             finally:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
+                with self._lock:
+                    self._prune_finished_jobs_locked()

@@ -81,8 +81,10 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Spotify LocalFilesAPI + Synced Local Files Index, Playback & Playlist Integration
+  // Spotify LocalFilesAPI + Cloud Imported Library (LibraryUserCustomization)
   // ---------------------------------------------------------------------------
+  const SPOTIFY_IMPORTED_URI = "spotify:playlist:37i9dQZEVXhds8kU6ckEgw";
+
   function parseLocalUriParts(uri) {
     if (!uri || !uri.startsWith("spotify:local:")) return null;
     const parts = uri.slice("spotify:local:".length).split(":");
@@ -104,7 +106,9 @@
 
   function normalizeSpotifyTrackEntry(it, source, index = null) {
     if (!it?.uri) return null;
-    const parsed = parseLocalUriParts(it.uri);
+    const localFileUri = it.formatListAttributes?.local_file_uri || (it.uri.startsWith("spotify:local:") ? it.uri : "");
+    const episodeUri = it.formatListAttributes?.episode_uri || (it.uri.startsWith("spotify:episode:") ? it.uri : "");
+    const parsed = parseLocalUriParts(localFileUri || it.uri);
     const name = it.name || parsed?.title || "";
     const artist =
       (it.artists && it.artists.map((a) => a?.name).filter(Boolean).join(", ")) ||
@@ -114,14 +118,18 @@
     const album = it.album?.name || parsed?.album || "";
     const durMs = it.duration?.milliseconds ?? 0;
     const durationSec = durMs ? durMs / 1000 : parsed?.durationSec || 0;
-    const localFileUri = it.formatListAttributes?.local_file_uri || (it.uri.startsWith("spotify:local:") ? it.uri : "");
+    const isCloudImport =
+      source === "imported" ||
+      (source === "synced" && Boolean(episodeUri || it.uri.startsWith("spotify:episode:")));
     return {
       uri: it.uri,
       uid: it.uid || "",
       metadata: it.metadata || null,
-      source, // "local" (LocalFilesAPI) | "synced" (PlaylistAPI spotify:local-files)
+      source, // "local" (LocalFilesAPI) | "imported" (LibraryUserCustomization cloud list) | "synced" (spotify:local-files)
+      isCloudImport,
       index,
       localFileUri,
+      episodeUri,
       name,
       artist,
       firstArtist,
@@ -151,6 +159,30 @@
       return [];
     };
 
+    const fetchImported = async () => {
+      // Exact Spotify 1.3.14 LibraryUserCustomization imported library URI
+      try {
+        const lpApi =
+          Spicetify.Platform?.ListPlatformAPI ||
+          Spicetify.Platform?.Registry?.resolveNoThrow?.(Symbol.for("ListPlatformAPI"));
+        if (lpApi && typeof lpApi.getListContents === "function") {
+          const res = await lpApi.getListContents(SPOTIFY_IMPORTED_URI, { offset: 0, limit: 1000 });
+          const arr = Array.isArray(res) ? res : res?.data || res?.items || [];
+          if (arr.length > 0) return arr;
+        }
+      } catch {}
+      try {
+        const plApi = Spicetify.Platform?.PlaylistAPI;
+        if (plApi && typeof plApi.getContents === "function") {
+          const res = await plApi.getContents(SPOTIFY_IMPORTED_URI, { offset: 0, limit: 1000 });
+          return Array.isArray(res) ? res : res?.items || [];
+        }
+      } catch (err) {
+        console.warn("[LocalVault] Imported library query unavailable:", err);
+      }
+      return [];
+    };
+
     const fetchSynced = async () => {
       try {
         const plApi = Spicetify.Platform?.PlaylistAPI;
@@ -164,13 +196,23 @@
       return [];
     };
 
-    // Fetch device-local + cloud-synced indexes in parallel
-    const [rawLocal, rawSynced] = await Promise.all([fetchLocal(), fetchSynced()]);
+    // Fetch device-local, cloud-imported (LUC), and local-files playlist indexes in parallel
+    const [rawLocal, rawImported, rawSynced] = await Promise.all([fetchLocal(), fetchImported(), fetchSynced()]);
 
     for (let i = 0; i < rawLocal.length; i++) {
       const entry = normalizeSpotifyTrackEntry(rawLocal[i], "local", i);
       if (!entry) continue;
       const k = `local::${entry.uri}`;
+      if (!seenKeys.has(k)) {
+        seenKeys.add(k);
+        items.push(entry);
+      }
+    }
+
+    for (let i = 0; i < rawImported.length; i++) {
+      const entry = normalizeSpotifyTrackEntry(rawImported[i], "imported", i);
+      if (!entry) continue;
+      const k = `imported::${entry.uri}::${entry.localFileUri}`;
       if (!seenKeys.has(k)) {
         seenKeys.add(k);
         items.push(entry);
@@ -193,8 +235,13 @@
   function buildSpotifyIndex(items) {
     const list = Array.isArray(items) ? items : [];
     const byTitle = new Map();
+    const importedByLocalUri = new Map();
     for (const sp of list) {
-      if (!sp?.normTitle) continue;
+      if (!sp) continue;
+      if (sp.isCloudImport && sp.localFileUri && !importedByLocalUri.has(sp.localFileUri)) {
+        importedByLocalUri.set(sp.localFileUri, sp);
+      }
+      if (!sp.normTitle) continue;
       let bucket = byTitle.get(sp.normTitle);
       if (!bucket) {
         bucket = [];
@@ -202,13 +249,14 @@
       }
       bucket.push(sp);
     }
-    return { items: list, byTitle };
+    return { items: list, byTitle, importedByLocalUri };
   }
 
   function resolveSpotifyItem(track, spotifyIndexOrItems) {
     if (!track || !spotifyIndexOrItems) return null;
     const isIndex = !Array.isArray(spotifyIndexOrItems) && spotifyIndexOrItems.byTitle instanceof Map;
     const allItems = isIndex ? spotifyIndexOrItems.items : spotifyIndexOrItems;
+    const importedByLocalUri = isIndex ? spotifyIndexOrItems.importedByLocalUri : null;
     if (!allItems?.length) return null;
 
     const tTitle = normKey(track.title);
@@ -232,6 +280,8 @@
 
     let bestLocal = null;
     let bestLocalScore = 0;
+    let bestImported = null;
+    let bestImportedScore = 0;
     let bestSynced = null;
     let bestSyncedScore = 0;
 
@@ -260,19 +310,340 @@
       if (sp.source === "local" && score > bestLocalScore) {
         bestLocalScore = score;
         bestLocal = sp;
+      } else if (sp.isCloudImport && score > bestImportedScore) {
+        bestImportedScore = score;
+        bestImported = sp;
       } else if (sp.source === "synced" && score > bestSyncedScore) {
         bestSyncedScore = score;
         bestSynced = sp;
       }
     }
 
+    // Direct exact local_file_uri link takes precedence for Imported detection (matches Spotify's dwp-luc.js)
+    const exactImported =
+      bestLocal && importedByLocalUri ? importedByLocalUri.get(bestLocal.uri) || null : null;
+    const matchedImported = exactImported || (bestImportedScore >= 70 ? bestImported : null);
+
     if (bestLocalScore >= 55 && bestLocal) {
-      return { ...bestLocal, altSynced: bestSyncedScore >= 55 ? bestSynced : null };
+      return {
+        ...bestLocal,
+        altSynced: matchedImported || (bestSyncedScore >= 55 ? bestSynced : null),
+        importedItem: matchedImported,
+        isImported: Boolean(matchedImported),
+      };
+    }
+    if (matchedImported) {
+      return {
+        ...matchedImported,
+        altLocal: null,
+        altSynced: bestSyncedScore >= 55 ? bestSynced : null,
+        importedItem: matchedImported,
+        isImported: true,
+      };
     }
     if (bestSyncedScore >= 55 && bestSynced) {
-      return { ...bestSynced, altLocal: null };
+      return { ...bestSynced, altLocal: null, importedItem: null, isImported: false };
     }
     return null;
+  }
+
+  // Locate Spotify's live Redux store via React Fiber (hash- and module-ID-independent)
+  function getSpotifyReduxStore() {
+    const startNodes = [
+      document.querySelector(".lv-root"),
+      document.getElementById("main-view"),
+      document.getElementById("main"),
+    ].filter(Boolean);
+
+    for (const node of startNodes) {
+      const fiberKey = Object.keys(node).find(
+        (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactContainer$")
+      );
+      if (!fiberKey) continue;
+      let f = node[fiberKey];
+      // Walk up from .lv-root / #main-view to the root Provider
+      let hops = 0;
+      while (f && hops < 120) {
+        const candidates = [f.memoizedProps?.store, f.memoizedProps?.value?.store];
+        for (const st of candidates) {
+          if (st && typeof st.dispatch === "function" && typeof st.getState === "function") {
+            try {
+              if (st.getState()?.ui?.libraryUserCustomizationModal !== undefined) {
+                return st;
+              }
+            } catch {}
+          }
+        }
+        f = f.return;
+        hops++;
+      }
+      // If starting from #main container root, also scan top ~40 child fibers
+      let rootF = node[fiberKey]?._internalRoot?.current || node[fiberKey];
+      const queue = rootF ? [rootF] : [];
+      let visited = 0;
+      while (queue.length && visited < 60) {
+        const cur = queue.shift();
+        visited++;
+        const candidates = [cur.memoizedProps?.store, cur.memoizedProps?.value?.store];
+        for (const st of candidates) {
+          if (st && typeof st.dispatch === "function" && typeof st.getState === "function") {
+            try {
+              if (st.getState()?.ui?.libraryUserCustomizationModal !== undefined) {
+                return st;
+              }
+            } catch {}
+          }
+        }
+        if (cur.child) queue.push(cur.child);
+        if (cur.sibling) queue.push(cur.sibling);
+      }
+    }
+    return null;
+  }
+
+  function getSpotifyLucApi() {
+    try {
+      return (
+        Spicetify.Platform?.Registry?.resolveNoThrow?.(Symbol.for("LibraryUserCustomizationAPI")) ||
+        Spicetify.Platform?.LibraryUserCustomizationAPI ||
+        null
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local Vault <-> Spotify History Sub-Route Sync (native < and > Back/Forward)
+  // ---------------------------------------------------------------------------
+  const IMPORT_REDIRECT_PATHS = new Set([
+    "/playlist/37i9dQZEVXhds8kU6ckEgw",
+    "/collection/local-files",
+  ]);
+
+  function parseLocalVaultRoute(location) {
+    const rawPath = (location?.pathname || "/local-vault").replace(/\/+$/, "") || "/local-vault";
+    if (!rawPath.startsWith("/local-vault")) return null;
+    const sub = rawPath.slice("/local-vault".length).replace(/^\/+/, "");
+    const parts = sub
+      ? sub.split("/").map((p) => {
+          try {
+            return decodeURIComponent(p);
+          } catch {
+            return p;
+          }
+        })
+      : [];
+    const params = new URLSearchParams(location?.search || "");
+    const filter = params.get("filter") || "all";
+    const head = (parts[0] || "").toLowerCase();
+
+    if (!head || head === "tracks") {
+      return { tab: "tracks", albumView: "albums", selectedAlbumId: null, selectedArtistId: null, trackFilter: filter };
+    }
+    if (head === "albums") {
+      return { tab: "albums", albumView: "albums", selectedAlbumId: null, selectedArtistId: null, trackFilter: "all" };
+    }
+    if (head === "singles") {
+      return { tab: "albums", albumView: "singles", selectedAlbumId: null, selectedArtistId: null, trackFilter: "all" };
+    }
+    if (head === "album" && parts[1]) {
+      return { tab: "albums", albumView: "albums", selectedAlbumId: parts[1], selectedArtistId: null, trackFilter: "all" };
+    }
+    if (head === "artists") {
+      return { tab: "artists", albumView: "albums", selectedAlbumId: null, selectedArtistId: null, trackFilter: "all" };
+    }
+    if (head === "artist" && parts[1]) {
+      return { tab: "artists", albumView: "albums", selectedAlbumId: null, selectedArtistId: parts[1], trackFilter: "all" };
+    }
+    if (head === "folders") {
+      return { tab: "folders", albumView: "albums", selectedAlbumId: null, selectedArtistId: null, trackFilter: "all" };
+    }
+    if (head === "add" || head === "download") {
+      return { tab: "download", albumView: "albums", selectedAlbumId: null, selectedArtistId: null, trackFilter: "all" };
+    }
+    return { tab: "tracks", albumView: "albums", selectedAlbumId: null, selectedArtistId: null, trackFilter: filter };
+  }
+
+  function buildLocalVaultUrl({
+    tab = "tracks",
+    albumView = "albums",
+    selectedAlbumId = null,
+    selectedArtistId = null,
+    trackFilter = "all",
+  }) {
+    if (tab === "download") return "/local-vault/add";
+    if (tab === "folders") return "/local-vault/folders";
+    if (tab === "albums") {
+      if (selectedAlbumId) return `/local-vault/album/${encodeURIComponent(selectedAlbumId)}`;
+      return albumView === "singles" ? "/local-vault/singles" : "/local-vault/albums";
+    }
+    if (tab === "artists") {
+      if (selectedArtistId) return `/local-vault/artist/${encodeURIComponent(selectedArtistId)}`;
+      return "/local-vault/artists";
+    }
+    if (trackFilter && trackFilter !== "all") {
+      return `/local-vault?filter=${encodeURIComponent(trackFilter)}`;
+    }
+    return "/local-vault";
+  }
+
+  // Prevent Spotify's native Import modal from hijacking navigation to Local Files on submit
+  let _importRedirectCleanup = null;
+  function armSpotifyImportRedirectGuard(store) {
+    if (typeof _importRedirectCleanup === "function") {
+      try { _importRedirectCleanup(); } catch {}
+      _importRedirectCleanup = null;
+    }
+    const history = Spicetify.Platform?.History;
+    if (!history) return;
+
+    const curLoc = history.location || {};
+    const returnUrl = `${curLoc.pathname || "/local-vault"}${curLoc.search || ""}`;
+    window.__LV_RETURN_PATH__ = returnUrl;
+    window.__LV_KEEP_IN_VAULT_UNTIL__ = Date.now() + 180000;
+
+    const origPush = history.push;
+    const origReplace = history.replace;
+    let active = true;
+    let modalWasOpen = false;
+    let closeGraceTimer = null;
+    let hardTimer = null;
+    let unsubStore = null;
+
+    const extractPath = (arg) => {
+      const raw = typeof arg === "string" ? arg : arg?.pathname || "";
+      return raw.split("?")[0].replace(/\/+$/, "");
+    };
+
+    const cleanup = () => {
+      if (!active) return;
+      active = false;
+      if (closeGraceTimer) clearTimeout(closeGraceTimer);
+      if (hardTimer) clearTimeout(hardTimer);
+      try { unsubStore?.(); } catch {}
+      if (history.push === wrappedPush) history.push = origPush;
+      if (history.replace === wrappedReplace) history.replace = origReplace;
+      if (_importRedirectCleanup === cleanup) _importRedirectCleanup = null;
+    };
+
+    const wrappedPush = function (to, state) {
+      const target = extractPath(to);
+      if (active && IMPORT_REDIRECT_PATHS.has(target) && (history.location?.pathname || "").startsWith("/local-vault")) {
+        // Silently absorb Spotify Import modal's redirect so the user stays in Local Vault
+        window.__LV_KEEP_IN_VAULT_UNTIL__ = 0;
+        cleanup();
+        notify("Uploading to Spotify Library…");
+        return;
+      }
+      return origPush.call(this, to, state);
+    };
+
+    const wrappedReplace = function (to, state) {
+      const target = extractPath(to);
+      if (active && IMPORT_REDIRECT_PATHS.has(target) && (history.location?.pathname || "").startsWith("/local-vault")) {
+        window.__LV_KEEP_IN_VAULT_UNTIL__ = 0;
+        cleanup();
+        notify("Uploading to Spotify Library…");
+        return;
+      }
+      return origReplace.call(this, to, state);
+    };
+
+    history.push = wrappedPush;
+    history.replace = wrappedReplace;
+
+    if (store && typeof store.subscribe === "function") {
+      unsubStore = store.subscribe(() => {
+        try {
+          const isOpen = Boolean(store.getState()?.ui?.libraryUserCustomizationModal?.isOpen);
+          if (isOpen) {
+            modalWasOpen = true;
+          } else if (modalWasOpen && !closeGraceTimer) {
+            // Modal just closed (submit or cancel): keep guard briefly to catch the immediate redirect, then clean up
+            window.__LV_KEEP_IN_VAULT_UNTIL__ = Date.now() + 2200;
+            closeGraceTimer = setTimeout(() => {
+              window.__LV_KEEP_IN_VAULT_UNTIL__ = 0;
+              cleanup();
+            }, 2200);
+          }
+        } catch {}
+      });
+    }
+
+    hardTimer = setTimeout(() => {
+      window.__LV_KEEP_IN_VAULT_UNTIL__ = 0;
+      cleanup();
+    }, 180000);
+
+    _importRedirectCleanup = cleanup;
+  }
+
+  function openSpotifyImportModal(localUris = []) {
+    const store = getSpotifyReduxStore();
+    if (!store) return false;
+    armSpotifyImportRedirectGuard(store);
+    const cleanUris = Array.from(new Set((localUris || []).filter((u) => typeof u === "string" && u.startsWith("spotify:local:"))));
+    if (cleanUris.length > 0) {
+      store.dispatch({
+        type: "libraryUserCustomizationModal/openLibraryUserCustomization",
+        payload: cleanUris.slice(0, 10),
+      });
+    } else {
+      store.dispatch({ type: "libraryUserCustomizationModal/open" });
+    }
+    return true;
+  }
+
+  async function uploadTrackDirectlyToSpotify(lucApi, track) {
+    if (!lucApi?.queue?.submit) throw new Error("Spotify upload queue is not ready yet");
+    const streamResp = await fetch(`${API_BASE}/api/stream/${encodeURIComponent(track.id)}`);
+    if (!streamResp.ok) throw new Error(`Could not read "${track.title}" from companion`);
+    const audioBlob = await streamResp.blob();
+    const ext = (track.ext || "").toLowerCase();
+    const mime =
+      ext === "mp3"
+        ? "audio/mpeg"
+        : ext === "m4a" || ext === "mp4"
+        ? "audio/mp4"
+        : ext === "wav"
+        ? "audio/wav"
+        : audioBlob.type || "application/octet-stream";
+    const file = new File([audioBlob], track.filename || `${track.title}.${ext || "m4a"}`, { type: mime });
+
+    let imageFile = null;
+    if (track.artwork_url) {
+      try {
+        const artResp = await fetch(`${API_BASE}${track.artwork_url}`);
+        if (artResp.ok) {
+          const artBlob = await artResp.blob();
+          if (artBlob.size > 0) imageFile = artBlob;
+        }
+      } catch {}
+    }
+
+    const durSec = Math.round(Number(track.duration) || 0);
+    const durMs = Math.round((Number(track.duration) || 0) * 1000);
+    const artistStr = track.artist && track.artist !== "Unknown Artist" ? track.artist : "";
+    const albumStr =
+      track.album && !["unknown album", "single", "singles"].includes(track.album.trim().toLowerCase())
+        ? track.album
+        : "";
+    return lucApi.queue.submit({
+      title: String(track.title || track.filename || "Untitled").slice(0, 200),
+      description: artistStr,
+      isExplicit: false,
+      imageFile,
+      skipEmbeddedArtwork: false,
+      localFileMetadata: {
+        artist: artistStr,
+        album: albumStr,
+        title: String(track.title || track.filename || "Untitled").slice(0, 200),
+        durationSeconds: durSec,
+        durationMilliseconds: durMs,
+      },
+      file,
+    });
   }
 
   function getCurrentSpotifyPlayback() {
@@ -345,7 +716,13 @@
     const allSpotifyItems = spIndex.items;
 
     const prevState = getCurrentSpotifyPlayback();
-    const targetUris = [spItem.uri, spItem.altSynced?.uri, spItem.localFileUri].filter(Boolean);
+    const targetUris = [
+      spItem.uri,
+      spItem.altSynced?.uri,
+      spItem.importedItem?.uri,
+      spItem.importedItem?.episodeUri,
+      spItem.localFileUri,
+    ].filter(Boolean);
     const errors = [];
 
     // Build ordered playback queue matching Spotify 1.3.14 dwp-luc.js:
@@ -686,6 +1063,17 @@
         h("path", { key: 2, d: "m7 9 5-5 5 5" }),
         h("path", { key: 3, d: "M4 17a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3" }),
       ],
+      filter: [
+        h("path", { key: 1, d: "M4 6h16M7 12h10M10 18h4" }),
+      ],
+      cloudCheck: [
+        h("path", { key: 1, d: "M18 10h-1.26A6 6 0 1 0 7 16h11a4 4 0 0 0 0-8Z" }),
+        h("path", { key: 2, d: "m9.5 13.2 1.8 1.8 3.7-3.8" }),
+      ],
+      cloudUpload: [
+        h("path", { key: 1, d: "M16 16h2a4 4 0 0 0 .5-7.97A6 6 0 0 0 7 9.5a4.5 4.5 0 0 0 .5 8.97" }),
+        h("path", { key: 2, d: "M12 19v-7m0 0-2.5 2.5M12 12l2.5 2.5" }),
+      ],
     };
 
     return h(
@@ -762,7 +1150,16 @@
   // ---------------------------------------------------------------------------
   // Custom Portal Glass Select (replaces ALL flaky native <select> elements)
   // ---------------------------------------------------------------------------
-  function GlassSelect({ value, options, onChange, pill = false, sortDir = null, onToggleDir = null, style = {} }) {
+  function GlassSelect({
+    value,
+    options,
+    onChange,
+    pill = false,
+    ghost = false,
+    sortDir = null,
+    onToggleDir = null,
+    style = {},
+  }) {
     const React = getReact();
     const h = React.createElement;
     const btnRef = React.useRef(null);
@@ -770,13 +1167,16 @@
     const [pos, setPos] = React.useState({ left: 0, top: 0, width: 200 });
 
     const current = options.find((o) => o.value === value) || options[0] || { label: "" };
+    const hasSubtitles = options.some((o) => o.sub);
 
     function openMenu() {
       const r = btnRef.current?.getBoundingClientRect();
       if (r) {
-        const menuW = Math.max(pill ? 196 : r.width, 180);
-        const estH = Math.min(300, options.length * 36 + 16);
-        const left = Math.max(10, Math.min(window.innerWidth - menuW - 10, pill ? r.right - menuW : r.left));
+        const alignRight = pill || ghost;
+        const minW = hasSubtitles ? 290 : alignRight ? 192 : r.width;
+        const menuW = Math.min(window.innerWidth - 20, Math.max(minW, r.width, 180));
+        const estH = Math.min(340, options.length * (hasSubtitles ? 52 : 36) + 16);
+        const left = Math.max(10, Math.min(window.innerWidth - menuW - 10, alignRight ? r.right - menuW : r.left));
         const spaceBelow = window.innerHeight - r.bottom - 12;
         const top = spaceBelow >= estH ? r.bottom + 6 : Math.max(10, r.top - estH - 6);
         setPos({ left, top, width: menuW });
@@ -801,7 +1201,7 @@
         {
           ref: btnRef,
           type: "button",
-          className: `lv-select-btn ${pill ? "pill" : ""} ${open ? "open" : ""}`,
+          className: `lv-select-btn ${pill ? "pill" : ""} ${ghost ? "ghost" : ""} ${open ? "open" : ""}`,
           style,
           onClick: openMenu,
         },
@@ -820,7 +1220,10 @@
           h("div", { className: "lv-menu-backdrop", onClick: () => setOpen(false) }),
           h(
             "div",
-            { className: "lv-sheet lv-menu", style: { left: pos.left, top: pos.top, minWidth: pos.width } },
+            {
+              className: "lv-sheet lv-menu",
+              style: { left: pos.left, top: pos.top, minWidth: pos.width, maxWidth: Math.max(pos.width, 320) },
+            },
             options.map((opt) => {
               const active = opt.value === value;
               return h(
@@ -829,6 +1232,7 @@
                   key: opt.value,
                   type: "button",
                   className: `lv-menu-item ${active ? "active" : ""}`,
+                  style: opt.sub ? { alignItems: "flex-start" } : null,
                   onClick: () => {
                     if (active && onToggleDir) {
                       onToggleDir();
@@ -838,14 +1242,115 @@
                     setOpen(false);
                   },
                 },
-                h("span", { className: "lv-truncate", style: { flex: 1 } }, opt.label),
+                h(
+                  "div",
+                  { style: { flex: 1, minWidth: 0 } },
+                  h("div", { className: "lv-truncate" }, opt.label),
+                  opt.sub && h("div", { className: "lv-menu-sub" }, opt.sub)
+                ),
                 active &&
                   h(
                     "span",
-                    { style: { display: "inline-flex", alignItems: "center", gap: 4, color: "var(--lv-accent)", fontSize: 11 } },
+                    { style: { display: "inline-flex", alignItems: "center", gap: 4, color: "var(--lv-accent)", fontSize: 11, marginTop: opt.sub ? 2 : 0 } },
                     sortDir ? (sortDir === "asc" ? "↑" : "↓") : null,
                     h(Icon, { name: "check", size: 14 })
                   )
+              );
+            })
+          )
+        )
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Portaled Liquid Glass Overflow / Filter Menu Button
+  // ---------------------------------------------------------------------------
+  function OverflowMenu({
+    items = [],
+    triggerClassName = "lv-glass-icon-btn",
+    triggerTitle = "More options",
+    triggerContent = null,
+    align = "right",
+    disabled = false,
+  }) {
+    const React = getReact();
+    const h = React.createElement;
+    const btnRef = React.useRef(null);
+    const [open, setOpen] = React.useState(false);
+    const [pos, setPos] = React.useState({ left: 0, top: 0, width: 224 });
+
+    const visibleItems = items.filter(Boolean);
+
+    function toggle() {
+      if (disabled) return;
+      const r = btnRef.current?.getBoundingClientRect();
+      if (r) {
+        const menuW = 228;
+        const estH = Math.min(380, visibleItems.length * 36 + 18);
+        const rawLeft = align === "left" ? r.left : r.right - menuW;
+        const left = Math.max(10, Math.min(window.innerWidth - menuW - 10, rawLeft));
+        const spaceBelow = window.innerHeight - r.bottom - 12;
+        const top = spaceBelow >= estH ? r.bottom + 6 : Math.max(10, r.top - estH - 6);
+        setPos({ left, top, width: menuW });
+      }
+      setOpen((prev) => !prev);
+    }
+
+    React.useEffect(() => {
+      if (!open) return;
+      const onKey = (e) => {
+        if (e.key === "Escape") setOpen(false);
+      };
+      window.addEventListener("keydown", onKey, true);
+      return () => window.removeEventListener("keydown", onKey, true);
+    }, [open]);
+
+    return h(
+      React.Fragment,
+      null,
+      h(
+        "button",
+        {
+          ref: btnRef,
+          type: "button",
+          className: triggerClassName,
+          title: triggerTitle,
+          "aria-label": triggerTitle,
+          "aria-expanded": open ? "true" : "false",
+          disabled,
+          onClick: toggle,
+        },
+        triggerContent || h(Icon, { name: "more", size: 16 })
+      ),
+      open &&
+        h(
+          Portal,
+          null,
+          h("div", { className: "lv-menu-backdrop", onClick: () => setOpen(false) }),
+          h(
+            "div",
+            { className: "lv-sheet lv-menu", style: { left: pos.left, top: pos.top, width: pos.width } },
+            visibleItems.map((it, idx) => {
+              if (it.type === "sep") {
+                return h("div", { key: `sep-${idx}`, className: "lv-menu-sep" });
+              }
+              return h(
+                "button",
+                {
+                  key: it.key || it.label || idx,
+                  type: "button",
+                  className: `lv-menu-item ${it.active ? "active" : ""} ${it.danger ? "danger" : ""}`,
+                  disabled: Boolean(it.disabled),
+                  onClick: () => {
+                    setOpen(false);
+                    it.onClick?.();
+                  },
+                },
+                it.icon && h(Icon, { name: it.icon, size: 14 }),
+                h("span", { className: "lv-truncate", style: { flex: 1 } }, it.label),
+                it.badge !== undefined && it.badge !== null && it.badge !== "" &&
+                  h("span", { className: "lv-menu-badge" }, it.badge),
+                it.active && h(Icon, { name: "check", size: 14 })
               );
             })
           )
@@ -1124,6 +1629,7 @@
     }, [options, q]);
 
     const exactExists = options.some((o) => o.value.toLowerCase() === q) || selectedLower.has(q);
+    const isGenericDraft = q === "unknown album" || q === "unknown artist";
 
     function syncPosition() {
       const r = wrapRef.current?.getBoundingClientRect();
@@ -1368,6 +1874,7 @@
     onClose,
     onPlay,
     onQueue,
+    onUploadSpotify,
     onGoArtist,
     onGoAlbum,
     onMarkSingle,
@@ -1418,8 +1925,11 @@
     const isThisPlaying = Boolean(
       spItem &&
         nowPlaying.isPlaying &&
-        (nowPlaying.uri === spItem.uri || (spItem.altSynced && nowPlaying.uri === spItem.altSynced.uri))
+        (nowPlaying.uri === spItem.uri ||
+          (spItem.altSynced && nowPlaying.uri === spItem.altSynced.uri) ||
+          (spItem.importedItem && (nowPlaying.uri === spItem.importedItem.uri || nowPlaying.uri === spItem.importedItem.episodeUri)))
     );
+    const unimportedTracks = tracks.filter((t) => !resolveSpotifyItem(t, spotifyIndex)?.isImported);
 
     const menuW = 236;
     const estH = isMulti ? 260 : 350;
@@ -1479,6 +1989,19 @@
           h("span", { style: { flex: 1 } }, isMulti ? `Add ${uris.length} to Playlist` : "Add to Playlist"),
           h(Icon, { name: "chevronRight", size: 13 })
         ),
+        unimportedTracks.length > 0 &&
+          h(
+            "button",
+            {
+              className: "lv-menu-item",
+              onClick: () => {
+                onClose();
+                onUploadSpotify?.(unimportedTracks);
+              },
+            },
+            h(Icon, { name: "cloudUpload", size: 14 }),
+            isMulti ? `Upload ${unimportedTracks.length} to Spotify` : "Upload to Spotify Library"
+          ),
         !isMulti && h("div", { className: "lv-menu-sep" }),
         !isMulti &&
           (() => {
@@ -3254,13 +3777,40 @@
     const [aiStatus, setAiStatus] = React.useState(null);
     const [testingAi, setTestingAi] = React.useState(false);
     const [testMsg, setTestMsg] = React.useState("");
+    const [storageStats, setStorageStats] = React.useState(null);
+    const [cleaningStorage, setCleaningStorage] = React.useState(false);
+    const [cleanMsg, setCleanMsg] = React.useState("");
     const [busy, setBusy] = React.useState(false);
 
     React.useEffect(() => {
       api("/api/ai/status")
         .then((r) => setAiStatus(r.status))
         .catch(() => {});
+      api("/api/storage")
+        .then((r) => setStorageStats(r.storage))
+        .catch(() => {});
     }, []);
+
+    async function handleCleanupStorage() {
+      setCleaningStorage(true);
+      setCleanMsg("");
+      try {
+        const res = await api("/api/maintenance/cleanup", {
+          method: "POST",
+          body: JSON.stringify({ clear_metadata_cache: false }),
+        });
+        setStorageStats(res.storage || storageStats);
+        const reclaimed = Number(res.reclaimed_bytes || 0);
+        const msg = reclaimed > 0 ? `Freed ${formatSize(reclaimed)} and compacted database` : "Storage is already compact";
+        setCleanMsg(msg);
+        notify(msg);
+      } catch (err) {
+        setCleanMsg(`Error: ${err.message}`);
+        notify(err.message, true);
+      } finally {
+        setCleaningStorage(false);
+      }
+    }
 
     async function pickPrimaryFolder() {
       try {
@@ -3521,6 +4071,34 @@
             h("label", { style: { display: "flex", alignItems: "center", gap: 9, cursor: "pointer" } }, h("input", { type: "checkbox", checked: cleanTitles, onChange: (e) => setCleanTitles(e.target.checked) }), "Clean YouTube title tags like (Official Video)")
           ),
 
+          // Storage & Cache Maintenance Section
+          storageStats &&
+            h(
+              "div",
+              { style: { paddingTop: 14, marginTop: 4, borderTop: "1px solid var(--lv-hairline)", marginBottom: 16 } },
+              h(
+                "div",
+                { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" } },
+                h(
+                  "div",
+                  null,
+                  h("div", { style: { fontSize: 13.5, fontWeight: 600 } }, `Plugin Storage · ${formatSize(storageStats.total_companion_bytes)}`),
+                  h(
+                    "div",
+                    { style: { fontSize: 11.5, color: "var(--lv-subtext)", marginTop: 2 } },
+                    `Index DB ${formatSize(storageStats.database?.bytes)} · Art Cache ${formatSize(storageStats.art_cache?.bytes)} (${storageStats.art_cache?.files || 0}) · AI Cache ${formatSize(storageStats.metadata_cache?.bytes)} · Logs ${formatSize(storageStats.logs?.bytes)}`
+                  )
+                ),
+                h(
+                  "button",
+                  { type: "button", className: "lv-btn lv-btn-sm", disabled: cleaningStorage, onClick: handleCleanupStorage },
+                  cleaningStorage ? "Optimizing…" : "Optimize & Clean"
+                )
+              ),
+              cleanMsg &&
+                h("div", { style: { fontSize: 11.5, marginTop: 6, color: cleanMsg.startsWith("Error") ? "var(--lv-danger)" : "var(--lv-success)" } }, cleanMsg)
+            ),
+
           h(
             "div",
             { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", paddingTop: 14, borderTop: "1px solid var(--lv-hairline)" } },
@@ -3559,9 +4137,14 @@
     return EMPTY_LIBRARY;
   }
 
+  let _lastCachedLibSig = "";
   function writeCachedLibrary(lib) {
     try {
       if (lib && Array.isArray(lib.tracks)) {
+        const st = lib.stats || {};
+        const sig = `${lib.tracks.length}:${lib.albums?.length || 0}:${lib.artists?.length || 0}:${st.total_size || 0}:${st.scanned_at || 0}`;
+        if (sig === _lastCachedLibSig) return;
+        _lastCachedLibSig = sig;
         sessionStorage.setItem(LIBRARY_CACHE_KEY, JSON.stringify(lib));
       }
     } catch {}
@@ -3577,6 +4160,8 @@
       t,
       index,
       spReady,
+      isImported,
+      uploadJob,
       isCurrent,
       isPlayingThis,
       isSelected,
@@ -3712,18 +4297,78 @@
             : "Unknown Album"
         ),
 
-        // Column 4: Format & Spotify Indexing Dot
+        // Column 4: Spotify Cloud Imported Library status / 1-click Upload
+        h(
+          "div",
+          { className: "lv-col-spotify" },
+          uploadJob && uploadJob.status !== "error"
+            ? h(
+                "span",
+                { className: "lv-imported-pill uploading", title: "Uploading to Spotify's Imported Library" },
+                h(Icon, { name: "cloudUpload", size: 12 }),
+                uploadJob.status === "finalizing"
+                  ? "Processing…"
+                  : uploadJob.uploadProgress > 0
+                  ? `${Math.round(uploadJob.uploadProgress * 100)}%`
+                  : "Uploading…"
+              )
+            : uploadJob && uploadJob.status === "error"
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "lv-imported-pill error",
+                  style: { border: 0, cursor: "pointer" },
+                  title: "Upload failed — click to retry in Spotify Import",
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    actionsRef.current.uploadSpotify([t]);
+                  },
+                },
+                "Retry"
+              )
+            : isImported
+            ? h(
+                "span",
+                { className: "lv-imported-pill", title: "Imported to Spotify's cloud Local Files library" },
+                h(Icon, { name: "cloudCheck", size: 12 }),
+                "Imported"
+              )
+            : h(
+                React.Fragment,
+                null,
+                h("span", { className: "lv-upload-row-idle", title: "Stored on this device only" }, "Local"),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "lv-upload-row-btn",
+                    title: "Upload to Spotify's Imported Library",
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      actionsRef.current.uploadSpotify([t]);
+                    },
+                  },
+                  h(Icon, { name: "cloudUpload", size: 12 }),
+                  "Upload"
+                )
+              )
+        ),
+
+        // Column 5: Format & subtle indicator (quiet when ready; dot only when attention needed)
         h(
           "div",
           {
             className: "lv-fmt-label",
-            title: spReady
+            title: isImported
+              ? "Imported to Spotify cloud library"
+              : spReady
               ? "Ready to play in Spotify & add to playlists"
               : t.spotify_compatible
               ? "Compatible format — enable this folder in Spotify Settings > Local Files"
               : "Lossless / non-native format — convert to M4A to play in Spotify",
           },
-          h("span", { className: `lv-fmt-dot ${spReady ? "ready" : isLossless ? "lossless" : ""}` }),
+          !spReady && h("span", { className: `lv-fmt-dot ${isLossless ? "lossless" : ""}` }),
           `${t.ext.toUpperCase()}${t.bitrate ? ` · ${t.bitrate}k` : ""}`
         ),
 
@@ -3766,25 +4411,87 @@
     const [config, setConfig] = React.useState(null);
     const [library, setLibrary] = React.useState(() => readCachedLibrary());
     const [spotifyItems, setSpotifyItems] = React.useState([]);
+    const [lucJobs, setLucJobs] = React.useState([]);
+    const lucRefreshTimerRef = React.useRef(null);
     const [nowPlaying, setNowPlaying] = React.useState(() => ({
       uri: Spicetify.Player?.data?.item?.uri || "",
       isPlaying: Boolean(Spicetify.Player?.isPlaying?.()),
     }));
     const [jobs, setJobs] = React.useState([]);
 
-    const [tab, setTab] = React.useState("tracks");
+    const initialRoute = React.useMemo(
+      () => parseLocalVaultRoute(Spicetify.Platform?.History?.location) || {
+        tab: "tracks",
+        albumView: "albums",
+        selectedAlbumId: null,
+        selectedArtistId: null,
+        trackFilter: "all",
+      },
+      []
+    );
+    const [tab, setTab] = React.useState(initialRoute.tab);
     const [search, setSearch] = React.useState("");
-    const [trackFilter, setTrackFilter] = React.useState("all");
+    const [searchOpen, setSearchOpen] = React.useState(false);
+    const searchInputRef = React.useRef(null);
+    const [trackFilter, setTrackFilter] = React.useState(initialRoute.trackFilter);
     const [sortBy, setSortBy] = React.useState("recent");
     const [sortDir, setSortDir] = React.useState("desc");
     const [albumSort, setAlbumSort] = React.useState("name");
     const [albumSortDir, setAlbumSortDir] = React.useState("asc");
-    const [albumView, setAlbumView] = React.useState("albums"); // "albums" | "singles"
+    const [albumView, setAlbumView] = React.useState(initialRoute.albumView); // "albums" | "singles"
     const [artistSort, setArtistSort] = React.useState("tracks");
     const [artistSortDir, setArtistSortDir] = React.useState("desc");
 
-    const [selectedAlbumId, setSelectedAlbumId] = React.useState(null);
-    const [selectedArtistId, setSelectedArtistId] = React.useState(null);
+    const [selectedAlbumId, setSelectedAlbumId] = React.useState(initialRoute.selectedAlbumId);
+    const [selectedArtistId, setSelectedArtistId] = React.useState(initialRoute.selectedArtistId);
+
+    const navigateVault = React.useCallback((nextState, { replace = false } = {}) => {
+      const resolved = {
+        tab: nextState.tab ?? "tracks",
+        albumView: nextState.albumView ?? "albums",
+        selectedAlbumId: nextState.selectedAlbumId ?? null,
+        selectedArtistId: nextState.selectedArtistId ?? null,
+        trackFilter: nextState.trackFilter ?? "all",
+      };
+      setTab(resolved.tab);
+      setAlbumView(resolved.albumView);
+      setSelectedAlbumId(resolved.selectedAlbumId);
+      setSelectedArtistId(resolved.selectedArtistId);
+      if (nextState.trackFilter !== undefined) {
+        setTrackFilter(resolved.trackFilter);
+      }
+
+      const history = Spicetify.Platform?.History;
+      if (!history) return;
+      const targetUrl = buildLocalVaultUrl(resolved);
+      const curLoc = history.location || {};
+      const curUrl = `${(curLoc.pathname || "").replace(/\/+$/, "") || "/local-vault"}${curLoc.search || ""}`;
+      if (targetUrl !== curUrl) {
+        if (replace && typeof history.replace === "function") {
+          history.replace(targetUrl);
+        } else if (typeof history.push === "function") {
+          history.push(targetUrl);
+        }
+      }
+    }, []);
+
+    // Sync Local Vault view state whenever Spotify's Back (<) or Forward (>) history buttons fire
+    React.useEffect(() => {
+      const history = Spicetify.Platform?.History;
+      if (!history?.listen) return;
+      const unlisten = history.listen((loc) => {
+        const parsed = parseLocalVaultRoute(loc);
+        if (!parsed) return;
+        setTab(parsed.tab);
+        setAlbumView(parsed.albumView);
+        setSelectedAlbumId(parsed.selectedAlbumId);
+        setSelectedArtistId(parsed.selectedArtistId);
+        setTrackFilter(parsed.trackFilter);
+      });
+      return () => {
+        try { unlisten?.(); } catch {}
+      };
+    }, []);
     const [selectMode, setSelectMode] = React.useState(false);
     const [selectedTrackIds, setSelectedTrackIds] = React.useState([]);
     const [lastClickedId, setLastClickedId] = React.useState(null);
@@ -3801,6 +4508,22 @@
     const [selectedFormat, setSelectedFormat] = React.useState("best_spotify");
     const [metaDraft, setMetaDraft] = React.useState({ title: "", artist: "", album: "", album_artist: "", year: "", genre: "" });
     const [selectedEntries, setSelectedEntries] = React.useState({});
+    const EMPTY_PROBE_AI = {
+      status: "idle",
+      provider: "",
+      reason: "",
+      candidates: [],
+      selectedCand: 0,
+      artCandidates: [],
+      chosenArtUrl: "",
+      chosenArtThumb: "",
+      userHint: "",
+      showHint: false,
+      entryMap: {},
+    };
+    const [probeAi, setProbeAi] = React.useState(EMPTY_PROBE_AI);
+    const probeDirtyRef = React.useRef(new Set());
+    const probeReqIdRef = React.useRef(0);
 
     // Local audio file drop / import state
     const [importBatch, setImportBatch] = React.useState(null);
@@ -3819,6 +4542,21 @@
     const [importArtQuery, setImportArtQuery] = React.useState("");
     const [importArtResults, setImportArtResults] = React.useState([]);
     const [importSearchingArt, setImportSearchingArt] = React.useState(false);
+    const [importShowArtTools, setImportShowArtTools] = React.useState(false);
+    const EMPTY_IMPORT_AI = {
+      status: "idle",
+      provider: "",
+      reason: "",
+      candidates: [],
+      selectedCand: 0,
+      artCandidates: [],
+      itemTags: {},
+      userHint: "",
+      showHint: false,
+    };
+    const [importAi, setImportAi] = React.useState(EMPTY_IMPORT_AI);
+    const importDirtyRef = React.useRef(new Set());
+    const importReqIdRef = React.useRef(0);
 
     const [editingTracks, setEditingTracks] = React.useState(null);
     const [aiModalState, setAiModalState] = React.useState(null); // { tracks, mode }
@@ -3882,20 +4620,99 @@
       };
     }, [previewTrack]);
 
-    // Live-update Spotify LocalFilesAPI index whenever Spotify detects file/tag changes
+    // Live-update Spotify LocalFilesAPI + Imported Library (LibraryUserCustomization) whenever changes happen
     React.useEffect(() => {
-      const events = Spicetify.Platform?.LocalFilesAPI?.getEvents?.();
-      if (!events?.addListener) return;
-      const onUpdate = () => {
-        loadSpotifyLocalIndex().then(setSpotifyItems).catch(() => {});
+      const cleanups = [];
+      let reloadTimer = null;
+      let reloadInFlight = false;
+      let reloadQueued = false;
+      let disposed = false;
+
+      const runReload = () => {
+        if (disposed) return;
+        if (reloadInFlight) {
+          reloadQueued = true;
+          return;
+        }
+        reloadInFlight = true;
+        loadSpotifyLocalIndex()
+          .then((items) => {
+            if (!disposed) setSpotifyItems(items);
+          })
+          .catch(() => {})
+          .finally(() => {
+            reloadInFlight = false;
+            if (reloadQueued && !disposed) {
+              reloadQueued = false;
+              reloadTimer = setTimeout(runReload, 250);
+            }
+          });
       };
-      try {
-        events.addListener("update", onUpdate);
-      } catch {}
-      return () => {
+
+      const reloadSpotify = () => {
+        if (disposed) return;
+        clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(runReload, 300);
+      };
+
+      const lfEvents = Spicetify.Platform?.LocalFilesAPI?.getEvents?.();
+      if (lfEvents?.addListener) {
         try {
-          events.removeListener?.("update", onUpdate);
+          lfEvents.addListener("update", reloadSpotify);
+          cleanups.push(() => lfEvents.removeListener?.("update", reloadSpotify));
         } catch {}
+      }
+
+      const plEvents = Spicetify.Platform?.PlaylistAPI?.getEvents?.();
+      if (plEvents?.addListener) {
+        const onPlUpdate = (ev) => {
+          const uri = ev?.data?.uri || ev?.uri || "";
+          if (!uri || uri === SPOTIFY_IMPORTED_URI || uri === "spotify:local-files") {
+            reloadSpotify();
+          }
+        };
+        try {
+          plEvents.addListener("update", onPlUpdate);
+          cleanups.push(() => plEvents.removeListener?.("update", onPlUpdate));
+        } catch {}
+      }
+
+      // Subscribe to Spotify's LibraryUserCustomization upload queue if registered
+      let unsubLuc = null;
+      const attachLucQueue = () => {
+        if (unsubLuc) return true;
+        const lucApi = getSpotifyLucApi();
+        if (!lucApi?.queue?.subscribe) return false;
+        const syncJobs = () => {
+          try {
+            const active = lucApi.queue.getJobsSnapshot?.() || [];
+            const failed = lucApi.queue.getFailedJobsSnapshot?.() || [];
+            const merged = [...active];
+            const seen = new Set(active.map((j) => j.id));
+            for (const fj of failed) {
+              if (!seen.has(fj.id)) merged.push(fj);
+            }
+            setLucJobs(merged);
+            reloadSpotify();
+          } catch {}
+        };
+        syncJobs();
+        unsubLuc = lucApi.queue.subscribe(syncJobs);
+        return true;
+      };
+      attachLucQueue();
+
+      return () => {
+        disposed = true;
+        clearTimeout(reloadTimer);
+        for (const fn of cleanups) {
+          try { fn(); } catch {}
+        }
+        try { unsubLuc?.(); } catch {}
+        if (lucRefreshTimerRef.current) {
+          clearInterval(lucRefreshTimerRef.current);
+          lucRefreshTimerRef.current = null;
+        }
       };
     }, []);
 
@@ -3946,11 +4763,11 @@
       if (online && window.__LOCAL_VAULT_PENDING_URL__) {
         const pending = window.__LOCAL_VAULT_PENDING_URL__;
         window.__LOCAL_VAULT_PENDING_URL__ = null;
-        setTab("download");
+        navigateVault({ tab: "download" }, { replace: true });
         setUrlInput(pending);
         handleProbe(pending);
       }
-    }, [online]);
+    }, [online, navigateVault]);
 
     // Zero idle polling: ONLY poll /api/downloads while a download job is actively running
     const hasActiveDownloads = jobs.some((j) =>
@@ -3983,10 +4800,170 @@
       };
     }, [online, hasActiveDownloads, refreshLibrary]);
 
+    function normalizeAiAlbum(val) {
+      const s = String(val || "").trim();
+      if (!s || s.toLowerCase() === "unknown album") return "";
+      if (["single", "singles"].includes(s.toLowerCase())) return "Single";
+      return s;
+    }
+
+    async function runProbeAiTag(probeObj, hintText = "", forceAllFields = false) {
+      if (!probeObj) return;
+      const reqId = ++probeReqIdRef.current;
+      setProbeAi((prev) => ({ ...prev, status: "running", userHint: hintText }));
+      try {
+        const isPl = probeObj.kind === "playlist" && Array.isArray(probeObj.entries) && probeObj.entries.length > 0;
+        const drafts = isPl
+          ? probeObj.entries.slice(0, 20).map((e) => ({
+              id: `entry-${e.index}`,
+              filename: `${e.title || "Untitled"}.m4a`,
+              folder: probeObj.title || "",
+              title: e.title || "",
+              artist: e.artist || probeObj.artist || "",
+              album: probeObj.title || "",
+              album_artist: probeObj.artist || e.artist || "",
+              year: "",
+              genre: "",
+              duration: e.duration || 0,
+              has_artwork: false,
+            }))
+          : [
+              {
+                id: "probe-0",
+                filename: `${probeObj.raw_title || probeObj.title || "Untitled"}.m4a`,
+                folder: "",
+                title: probeObj.raw_title || probeObj.title || "",
+                artist: probeObj.artist || "",
+                album: ["single", "singles", "unknown album"].includes((probeObj.album || "").trim().toLowerCase())
+                  ? ""
+                  : probeObj.album || "",
+                album_artist: probeObj.album_artist || probeObj.artist || "",
+                year: probeObj.year || "",
+                genre: probeObj.genre || "",
+                duration: probeObj.duration || 0,
+                has_artwork: false,
+              },
+            ];
+
+        const res = await api("/api/metadata/analyze-drafts", {
+          method: "POST",
+          body: JSON.stringify({
+            drafts,
+            user_hint: (hintText || "").trim(),
+            use_ai: true,
+            use_music_db: true,
+            fetch_artwork: config?.auto_fetch_artwork !== false,
+            always_fetch_artwork: true,
+            treat_single_as_unknown: true,
+          }),
+        });
+        if (reqId !== probeReqIdRef.current) return;
+
+        const results = res.results || [];
+        const dirty = forceAllFields ? new Set() : probeDirtyRef.current;
+        if (forceAllFields) probeDirtyRef.current = new Set();
+
+        if (isPl) {
+          const entryMap = {};
+          for (const r of results) {
+            const m = String(r.id || "").match(/^entry-(\d+)$/);
+            if (!m) continue;
+            const idx = Number(m[1]);
+            const artCands = r.artwork_candidates || [];
+            const topArt = artCands[0] && artCands[0].score >= 65 ? artCands[0] : null;
+            entryMap[idx] = {
+              ...(r.suggested || {}),
+              album: normalizeAiAlbum(r.suggested?.album) || probeObj.title || "",
+              artwork_url: topArt?.url || "",
+              fallback_artwork_url: topArt?.thumb || "",
+            };
+          }
+          const firstRes = results[0];
+          const firstArtCands = firstRes?.artwork_candidates || [];
+          const bestArt = firstArtCands[0] && firstArtCands[0].score >= 65 ? firstArtCands[0] : null;
+          setMetaDraft((prev) => ({
+            ...prev,
+            artist: !dirty.has("artist") && firstRes?.suggested?.album_artist ? firstRes.suggested.album_artist : prev.artist,
+            album: !dirty.has("album") && firstRes?.suggested?.album ? normalizeAiAlbum(firstRes.suggested.album) || prev.album : prev.album,
+            album_artist: !dirty.has("artist") && firstRes?.suggested?.album_artist ? firstRes.suggested.album_artist : prev.album_artist,
+            year: !dirty.has("year") && firstRes?.suggested?.year ? firstRes.suggested.year : prev.year,
+            genre: !dirty.has("genre") && firstRes?.suggested?.genre ? firstRes.suggested.genre : prev.genre,
+          }));
+          setProbeAi((prev) => ({
+            ...prev,
+            status: "done",
+            provider: res.ai_used ? res.ai_provider : "music-db",
+            reason: firstRes?.reason || "",
+            candidates: [],
+            selectedCand: 0,
+            artCandidates: firstArtCands,
+            chosenArtUrl: !dirty.has("artwork") && bestArt ? bestArt.url : prev.chosenArtUrl,
+            chosenArtThumb: !dirty.has("artwork") && bestArt ? bestArt.thumb || "" : prev.chosenArtThumb,
+            entryMap,
+          }));
+        } else {
+          const item = results[0];
+          if (!item) {
+            setProbeAi((prev) => ({ ...prev, status: "done" }));
+            return;
+          }
+          const sug = item.suggested || {};
+          const artCands = item.artwork_candidates || [];
+          const bestArt = artCands[0] && artCands[0].score >= 65 ? artCands[0] : null;
+          setMetaDraft((prev) => {
+            const nextArtist = !dirty.has("artist") && sug.artist && sug.artist !== "Unknown Artist" ? sug.artist : prev.artist;
+            return {
+              ...prev,
+              title: !dirty.has("title") && sug.title ? sug.title : prev.title,
+              artist: nextArtist,
+              album: !dirty.has("album") ? normalizeAiAlbum(sug.album) || prev.album || "Single" : prev.album,
+              album_artist: !dirty.has("artist") ? sug.album_artist || splitArtistString(nextArtist)[0] || nextArtist : prev.album_artist,
+              year: !dirty.has("year") && sug.year ? sug.year : prev.year,
+              genre: !dirty.has("genre") && sug.genre ? sug.genre : prev.genre,
+            };
+          });
+          setProbeAi((prev) => ({
+            ...prev,
+            status: "done",
+            provider: res.ai_used ? res.ai_provider : "music-db",
+            reason: item.reason || "",
+            candidates: item.candidates || [],
+            selectedCand: 0,
+            artCandidates: artCands,
+            chosenArtUrl: !dirty.has("artwork") && bestArt ? bestArt.url : prev.chosenArtUrl,
+            chosenArtThumb: !dirty.has("artwork") && bestArt ? bestArt.thumb || "" : prev.chosenArtThumb,
+            entryMap: {},
+          }));
+        }
+      } catch (err) {
+        if (reqId !== probeReqIdRef.current) return;
+        setProbeAi((prev) => ({ ...prev, status: "error", reason: err.message }));
+      }
+    }
+
+    function applyProbeCandidate(candIdx) {
+      const cand = (probeAi.candidates || [])[candIdx];
+      if (!cand) return;
+      const nextArtist = cand.artist || metaDraft.artist;
+      setProbeAi((prev) => ({ ...prev, selectedCand: candIdx }));
+      setMetaDraft((prev) => ({
+        ...prev,
+        title: cand.title || prev.title,
+        artist: nextArtist,
+        album: normalizeAiAlbum(cand.album) || "Single",
+        album_artist: cand.album_artist || splitArtistString(nextArtist)[0] || nextArtist,
+        year: cand.year || "",
+        genre: cand.genre || "",
+      }));
+    }
+
     async function handleProbe(rawUrl) {
       const target = (rawUrl ?? urlInput).trim();
       if (!target) return;
       cancelLocalImport();
+      probeReqIdRef.current += 1;
+      probeDirtyRef.current = new Set();
+      setProbeAi(EMPTY_PROBE_AI);
       setProbing(true);
       setProbeResult(null);
       try {
@@ -3997,7 +4974,7 @@
         setMetaDraft({
           title: p.title || "",
           artist: p.artist || "",
-          album: p.album || "",
+          album: normalizeAiAlbum(p.album) || "Single",
           album_artist: p.album_artist || p.artist || "",
           year: p.year || "",
           genre: p.genre || "",
@@ -4007,6 +4984,8 @@
           for (const e of p.entries) map[e.index] = true;
           setSelectedEntries(map);
         }
+        // Automatically AI-tag the inspected link in the background
+        runProbeAiTag(p, "", false);
       } catch (err) {
         notify(`Could not inspect link: ${err.message}`, true);
       } finally {
@@ -4016,22 +4995,29 @@
 
     async function handleQueueDownload() {
       if (!probeResult) return;
+      const needsBackendAi = probeAi.status !== "done" && probeDirtyRef.current.size === 0;
       try {
         if (probeResult.kind === "playlist") {
           const picked = (probeResult.entries || []).filter((e) => selectedEntries[e.index]);
           if (!picked.length) return notify("Select at least one track", true);
-          const items = picked.map((e, idx) => ({
-            url: e.url,
-            format_choice: selectedFormat,
-            title: e.title,
-            artist: e.artist || metaDraft.artist,
-            album: metaDraft.album || probeResult.title,
-            album_artist: metaDraft.album_artist || metaDraft.artist || probeResult.artist,
-            year: metaDraft.year,
-            genre: metaDraft.genre,
-            track_number: idx + 1,
-            thumbnail: e.thumbnail || probeResult.thumbnail,
-          }));
+          const items = picked.map((e, idx) => {
+            const aiE = probeAi.entryMap?.[e.index];
+            return {
+              url: e.url,
+              format_choice: selectedFormat,
+              raw_title: e.title,
+              title: aiE?.title || e.title,
+              artist: aiE?.artist || e.artist || metaDraft.artist,
+              album: metaDraft.album || aiE?.album || probeResult.title,
+              album_artist: metaDraft.album_artist || aiE?.album_artist || metaDraft.artist || probeResult.artist,
+              year: metaDraft.year || aiE?.year || "",
+              genre: metaDraft.genre || aiE?.genre || "",
+              track_number: idx + 1,
+              thumbnail: probeAi.chosenArtUrl || aiE?.artwork_url || e.thumbnail || probeResult.thumbnail,
+              fallback_artwork_url: probeAi.chosenArtThumb || aiE?.fallback_artwork_url || e.thumbnail || probeResult.thumbnail || "",
+              auto_ai_tag: !aiE && needsBackendAi,
+            };
+          });
           const res = await api("/api/download", { method: "POST", body: JSON.stringify({ items }) });
           setJobs((prev) => [...(res.jobs || []).reverse(), ...prev]);
           notify(`Queued ${plural(items.length, "track")}`);
@@ -4041,19 +5027,24 @@
             body: JSON.stringify({
               url: probeResult.url,
               format_choice: selectedFormat,
+              raw_title: probeResult.raw_title || probeResult.title,
               title: metaDraft.title || probeResult.title,
               artist: metaDraft.artist || probeResult.artist,
               album: metaDraft.album || probeResult.album,
               album_artist: metaDraft.album_artist || metaDraft.artist || probeResult.artist,
               year: metaDraft.year,
               genre: metaDraft.genre,
-              thumbnail: probeResult.thumbnail,
+              thumbnail: probeAi.chosenArtUrl || probeResult.thumbnail,
+              fallback_artwork_url: probeAi.chosenArtThumb || probeResult.thumbnail || "",
+              auto_ai_tag: needsBackendAi,
             }),
           });
           if (res.job) setJobs((prev) => [res.job, ...prev]);
           notify(`Downloading "${metaDraft.title || probeResult.title}"`);
         }
+        probeReqIdRef.current += 1;
         setProbeResult(null);
+        setProbeAi(EMPTY_PROBE_AI);
         setUrlInput("");
       } catch (err) {
         notify(err.message, true);
@@ -4169,13 +5160,154 @@
 
     function cancelLocalImport() {
       const bid = importBatch?.batchId;
+      importReqIdRef.current += 1;
+      importDirtyRef.current = new Set();
       setImportBatch(null);
       setImportSelected({});
       setImportArtResults([]);
       setImportArtQuery("");
+      setImportShowArtTools(false);
+      setImportAi(EMPTY_IMPORT_AI);
       if (bid) {
         api(`/api/import/stage/${encodeURIComponent(bid)}`, { method: "DELETE" }).catch(() => {});
       }
+    }
+
+    async function runImportAiTag(items, hintText = "", forceAllFields = false) {
+      if (!items?.length) return;
+      const reqId = ++importReqIdRef.current;
+      setImportAi((prev) => ({ ...prev, status: "running", userHint: hintText }));
+      try {
+        const drafts = items.slice(0, 25).map((it) => {
+          const rel = String(it.rel_path || "");
+          const parts = rel.split("/").filter(Boolean);
+          const folder = parts.length >= 2 ? parts[parts.length - 2] : "";
+          return {
+            id: it.stage_id,
+            filename: it.original_filename || it.filename || "",
+            folder,
+            title: it.title || "",
+            artist: it.artist || "",
+            album: it.album || "",
+            album_artist: it.album_artist || it.artist || "",
+            year: it.year || "",
+            genre: it.genre || "",
+            duration: it.duration || 0,
+            has_artwork: Boolean(it.has_artwork),
+          };
+        });
+        const res = await api("/api/metadata/analyze-drafts", {
+          method: "POST",
+          body: JSON.stringify({
+            drafts,
+            user_hint: (hintText || "").trim(),
+            use_ai: true,
+            use_music_db: true,
+            fetch_artwork: config?.auto_fetch_artwork !== false,
+            always_fetch_artwork: true,
+            treat_single_as_unknown: true,
+          }),
+        });
+        if (reqId !== importReqIdRef.current) return;
+
+        const results = res.results || [];
+        const dirty = forceAllFields ? new Set() : importDirtyRef.current;
+        if (forceAllFields) importDirtyRef.current = new Set();
+
+        const itemTags = {};
+        for (const r of results) {
+          const sug = r.suggested || {};
+          const artCands = r.artwork_candidates || [];
+          const bestArt = artCands[0] && artCands[0].score >= 65 ? artCands[0] : null;
+          itemTags[r.id] = {
+            title: sug.title || "",
+            artist: sug.artist && sug.artist !== "Unknown Artist" ? sug.artist : "",
+            album: normalizeAiAlbum(sug.album),
+            album_artist: sug.album_artist && sug.album_artist !== "Unknown Artist" ? sug.album_artist : "",
+            year: sug.year || "",
+            genre: sug.genre || "",
+            artwork_url: bestArt?.url || "",
+            fallback_artwork_url: bestArt?.thumb || "",
+          };
+        }
+
+        const isSingle = items.length === 1;
+        const firstRes = results[0];
+        const firstArtCands = firstRes?.artwork_candidates || [];
+        const bestArt = firstArtCands[0] && firstArtCands[0].score >= 65 ? firstArtCands[0] : null;
+
+        if (isSingle && firstRes) {
+          const t0 = itemTags[items[0].stage_id] || {};
+          const shouldAutoPickArt = !dirty.has("artwork") && bestArt && (!items[0].has_artwork || Boolean((hintText || "").trim()));
+          setImportMeta((prev) => {
+            const nextArt = !dirty.has("artist") && t0.artist ? t0.artist : prev.artist;
+            return {
+              ...prev,
+              title: !dirty.has("title") && t0.title ? t0.title : prev.title,
+              artist: nextArt,
+              album: !dirty.has("album") && t0.album ? t0.album : prev.album,
+              album_artist: !dirty.has("artist") ? t0.album_artist || splitArtistString(nextArt)[0] || nextArt : prev.album_artist,
+              year: !dirty.has("year") && t0.year ? t0.year : prev.year,
+              genre: !dirty.has("genre") && t0.genre ? t0.genre : prev.genre,
+              artworkUrl: shouldAutoPickArt ? bestArt.url : prev.artworkUrl,
+              fallbackArtworkUrl: shouldAutoPickArt ? bestArt.thumb || "" : prev.fallbackArtworkUrl,
+              artworkBase64: shouldAutoPickArt ? "" : prev.artworkBase64,
+            };
+          });
+        } else if (results.length > 0) {
+          // Fill shared fields if every AI-tagged track agrees
+          const common = (getter) => {
+            const vals = Object.values(itemTags).map(getter).filter(Boolean);
+            if (!vals.length) return "";
+            const low = vals[0].toLowerCase();
+            return vals.every((v) => v.toLowerCase() === low) ? vals[0] : "";
+          };
+          const commonArtist = common((x) => x.album_artist || x.artist);
+          const commonAlbum = common((x) => x.album);
+          const commonYear = common((x) => x.year);
+          const anyMissingArt = items.some((it) => !it.has_artwork);
+          const shouldAutoPickArt = !dirty.has("artwork") && bestArt && (anyMissingArt || Boolean((hintText || "").trim()));
+          setImportMeta((prev) => ({
+            ...prev,
+            artist: !dirty.has("artist") && commonArtist ? commonArtist : prev.artist,
+            album: !dirty.has("album") && commonAlbum ? commonAlbum : prev.album,
+            album_artist: !dirty.has("artist") && commonArtist ? commonArtist : prev.album_artist,
+            year: !dirty.has("year") && commonYear ? commonYear : prev.year,
+            artworkUrl: shouldAutoPickArt ? bestArt.url : prev.artworkUrl,
+            fallbackArtworkUrl: shouldAutoPickArt ? bestArt.thumb || "" : prev.fallbackArtworkUrl,
+          }));
+        }
+
+        setImportAi((prev) => ({
+          ...prev,
+          status: "done",
+          provider: res.ai_used ? res.ai_provider : "music-db",
+          reason: firstRes?.reason || "",
+          candidates: isSingle ? firstRes?.candidates || [] : [],
+          selectedCand: 0,
+          artCandidates: firstArtCands,
+          itemTags,
+        }));
+      } catch (err) {
+        if (reqId !== importReqIdRef.current) return;
+        setImportAi((prev) => ({ ...prev, status: "error", reason: err.message }));
+      }
+    }
+
+    function applyImportCandidate(candIdx) {
+      const cand = (importAi.candidates || [])[candIdx];
+      if (!cand) return;
+      const nextArtist = cand.artist || importMeta.artist;
+      setImportAi((prev) => ({ ...prev, selectedCand: candIdx }));
+      setImportMeta((prev) => ({
+        ...prev,
+        title: cand.title || prev.title,
+        artist: nextArtist,
+        album: normalizeAiAlbum(cand.album) || "Single",
+        album_artist: cand.album_artist || splitArtistString(nextArtist)[0] || nextArtist,
+        year: cand.year || "",
+        genre: cand.genre || "",
+      }));
     }
 
     async function handleStageLocalFiles(entries, { append = false } = {}) {
@@ -4260,6 +5392,9 @@
         return next;
       });
       hydrateImportDraft(allItems);
+      importDirtyRef.current = new Set();
+      setImportAi(EMPTY_IMPORT_AI);
+      runImportAiTag(allItems, "", false);
       if (failed > 0) {
         notify(`Loaded ${plural(newlyStaged.length, "file")} (${failed} skipped)`, true);
       }
@@ -4305,9 +5440,11 @@
       if (!picked.length) return notify("Select at least one track to import", true);
 
       const isSingle = importBatch.items.length === 1;
+      const needsBackendAi = importAi.status !== "done" && importDirtyRef.current.size === 0;
       setImportBatch((prev) => (prev ? { ...prev, committing: true } : prev));
       try {
         const payloadItems = picked.map((it) => {
+          const aiT = importAi.itemTags?.[it.stage_id] || {};
           const tags = {};
           if (isSingle) {
             if (importMeta.title.trim()) tags.title = importMeta.title.trim();
@@ -4318,18 +5455,27 @@
             if (importMeta.year.trim()) tags.year = importMeta.year.trim();
             if (importMeta.genre.trim()) tags.genre = importMeta.genre.trim();
           } else {
-            // Multi-file import: preserve per-track tags unless user filled a shared field
+            // Multi-file import: apply per-track AI tags first, then any explicit shared user overrides
+            if (aiT.title) tags.title = aiT.title;
             if (importMeta.artist.trim()) tags.artist = importMeta.artist.trim();
+            else if (aiT.artist) tags.artist = aiT.artist;
             if (importMeta.album.trim()) tags.album = importMeta.album.trim();
+            else if (aiT.album) tags.album = aiT.album;
             if (importMeta.album_artist.trim()) tags.album_artist = importMeta.album_artist.trim();
+            else if (aiT.album_artist) tags.album_artist = aiT.album_artist;
             if (importMeta.year.trim()) tags.year = importMeta.year.trim();
+            else if (aiT.year) tags.year = aiT.year;
             if (importMeta.genre.trim()) tags.genre = importMeta.genre.trim();
+            else if (aiT.genre) tags.genre = aiT.genre;
           }
           const entry = { stage_id: it.stage_id, tags };
           if (importMeta.artworkBase64) entry.artwork_base64 = importMeta.artworkBase64;
           else if (importMeta.artworkUrl.trim()) {
             entry.artwork_url = importMeta.artworkUrl.trim();
             if (importMeta.fallbackArtworkUrl) entry.fallback_artwork_url = importMeta.fallbackArtworkUrl;
+          } else if (!isSingle && !it.has_artwork && aiT.artwork_url) {
+            entry.artwork_url = aiT.artwork_url;
+            if (aiT.fallback_artwork_url) entry.fallback_artwork_url = aiT.fallback_artwork_url;
           }
           return entry;
         });
@@ -4339,13 +5485,17 @@
           body: JSON.stringify({
             batch_id: importBatch.batchId,
             format_choice: importBatch.formatChoice || "keep_original",
+            auto_ai_tag: needsBackendAi,
             items: payloadItems,
           }),
         });
+        importReqIdRef.current += 1;
         setImportBatch(null);
         setImportSelected({});
         setImportArtResults([]);
         setImportArtQuery("");
+        setImportShowArtTools(false);
+        setImportAi(EMPTY_IMPORT_AI);
         const count = res.imported_count || payloadItems.length;
         const firstTitle = isSingle ? importMeta.title || picked[0]?.title : null;
         notify(firstTitle ? `Imported "${firstTitle}" into Local Vault` : `Imported ${plural(count, "track")} into Local Vault`);
@@ -4440,7 +5590,14 @@
       if (spItem) {
         // Toggle Play/Pause if this exact track is already active in Spotify (unless starting a collection)
         const live = getCurrentSpotifyPlayback();
-        if (!opts.forceStart && live.uri && (live.uri === spItem.uri || live.uri === spItem.altSynced?.uri)) {
+        if (
+          !opts.forceStart &&
+          live.uri &&
+          (live.uri === spItem.uri ||
+            live.uri === spItem.altSynced?.uri ||
+            live.uri === spItem.importedItem?.uri ||
+            live.uri === spItem.importedItem?.episodeUri)
+        ) {
           try {
             Spicetify.Player.togglePlay();
             return;
@@ -4473,7 +5630,13 @@
       if (collectionKey && window.__LV_ACTIVE_QUEUE__?.key !== collectionKey) return false;
       return tracksList.some((t) => {
         const sp = resolvedByTrackId.get(t.id);
-        return sp && (nowPlaying.uri === sp.uri || (sp.altSynced && nowPlaying.uri === sp.altSynced.uri));
+        return (
+          sp &&
+          (nowPlaying.uri === sp.uri ||
+            (sp.altSynced && nowPlaying.uri === sp.altSynced.uri) ||
+            (sp.importedItem &&
+              (nowPlaying.uri === sp.importedItem.uri || nowPlaying.uri === sp.importedItem.episodeUri)))
+        );
       });
     }
 
@@ -4630,7 +5793,7 @@
       }
     }
 
-    function navigateToArtist(artistName, fallbackNotify = false) {
+    function navigateToArtist(artistName, fallbackNotify = false, { replace = false } = {}) {
       const raw = (artistName || "").trim();
       if (!raw) return false;
       const low = raw.toLowerCase();
@@ -4642,22 +5805,18 @@
         artists.find((a) => (a.raw_variants || []).some((rv) => rv.toLowerCase() === low || normKey(rv) === nk)) ||
         (nk.length >= 3 && artists.find((a) => normKey(a.name).startsWith(nk) || nk.startsWith(normKey(a.name))));
       if (match) {
-        setTab("artists");
-        setSelectedAlbumId(null);
-        setSelectedArtistId(match.id);
+        navigateVault({ tab: "artists", selectedArtistId: match.id }, { replace });
         return true;
       }
       if (fallbackNotify) {
-        setTab("tracks");
-        setSelectedAlbumId(null);
-        setSelectedArtistId(null);
+        navigateVault({ tab: "tracks", trackFilter: "all" }, { replace });
         setSearch(raw);
         notify(`Showing Local Vault tracks matching "${raw}"`);
       }
       return false;
     }
 
-    function navigateToAlbum(albumName, artistName, fallbackNotify = false) {
+    function navigateToAlbum(albumName, artistName, fallbackNotify = false, { replace = false } = {}) {
       const raw = (albumName || "").trim();
       if (!raw) return false;
       const low = raw.toLowerCase();
@@ -4670,15 +5829,11 @@
             (!artistName || a.artist.toLowerCase() === artistName.toLowerCase())
         ) || albums.find((a) => a.name.toLowerCase() === low || normKey(a.name) === nk);
       if (match) {
-        setTab("albums");
-        setSelectedArtistId(null);
-        setSelectedAlbumId(match.id);
+        navigateVault({ tab: "albums", selectedAlbumId: match.id }, { replace });
         return true;
       }
       if (fallbackNotify) {
-        setTab("tracks");
-        setSelectedAlbumId(null);
-        setSelectedArtistId(null);
+        navigateVault({ tab: "tracks", trackFilter: "all" }, { replace });
         setSearch(raw);
       }
       return false;
@@ -4687,10 +5842,10 @@
     // Handle deep-link navigation from anywhere in Spotify (e.g. clicking a local artist in Now Playing or a playlist!)
     const navHandlersRef = React.useRef(null);
     navHandlersRef.current = {
-      applyNav: (req) => {
+      applyNav: (req, opts = {}) => {
         if (!req || !req.name) return false;
-        if (req.type === "artist") return navigateToArtist(req.name, true);
-        if (req.type === "album") return navigateToAlbum(req.name, req.artist || "", true);
+        if (req.type === "artist") return navigateToArtist(req.name, true, opts);
+        if (req.type === "album") return navigateToAlbum(req.name, req.artist || "", true, opts);
         return false;
       },
     };
@@ -4699,7 +5854,7 @@
       if (window.__LOCAL_VAULT_PENDING_NAV__ && (library.artists?.length || library.tracks?.length)) {
         const pending = window.__LOCAL_VAULT_PENDING_NAV__;
         window.__LOCAL_VAULT_PENDING_NAV__ = null;
-        navHandlersRef.current.applyNav(pending);
+        navHandlersRef.current.applyNav(pending, { replace: true });
       }
     }, [library.artists, library.tracks]);
 
@@ -4714,13 +5869,147 @@
       return () => window.removeEventListener("lv:navigate", onNav);
     }, []);
 
+    function watchPostImportUpdates() {
+      // Poll live LUC upload queue & Imported list only while modal is open or uploads are active
+      let ticks = 0;
+      let idleAfterClose = 0;
+      if (lucRefreshTimerRef.current) clearInterval(lucRefreshTimerRef.current);
+      lucRefreshTimerRef.current = setInterval(() => {
+        ticks++;
+        let activeCount = 0;
+        const lucApi = getSpotifyLucApi();
+        if (lucApi?.queue?.getJobsSnapshot) {
+          try {
+            const active = lucApi.queue.getJobsSnapshot() || [];
+            const failed = lucApi.queue.getFailedJobsSnapshot?.() || [];
+            activeCount = active.length;
+            const seen = new Set(active.map((j) => j.id));
+            const merged = [...active, ...failed.filter((fj) => !seen.has(fj.id))];
+            setLucJobs(merged);
+          } catch {}
+        }
+        loadSpotifyLocalIndex().then(setSpotifyItems).catch(() => {});
+
+        const store = getSpotifyReduxStore();
+        const st = store?.getState?.();
+        const modalOpen = Boolean(st?.ui?.libraryUserCustomizationModal?.isOpen || st?.libraryUserCustomizationModal?.isOpen);
+        if (!modalOpen && activeCount === 0 && ticks >= 2) {
+          idleAfterClose++;
+        } else {
+          idleAfterClose = 0;
+        }
+        if (idleAfterClose >= 2 || ticks >= 20) {
+          clearInterval(lucRefreshTimerRef.current);
+          lucRefreshTimerRef.current = null;
+        }
+      }, 2500);
+    }
+
+    async function handleUploadToSpotify(tracksList = []) {
+      const list = Array.isArray(tracksList) ? tracksList.filter(Boolean) : [tracksList].filter(Boolean);
+      if (!list.length) {
+        if (openSpotifyImportModal([])) {
+          watchPostImportUpdates();
+          return;
+        }
+        return notify("Spotify Import modal is not available in this session", true);
+      }
+
+      // Refresh Spotify index once on demand if any track lacks a local URI
+      let activeIndex = spotifyIndex;
+      if (list.some((t) => !(resolvedByTrackId.get(t.id) || resolveSpotifyItem(t, activeIndex)))) {
+        try {
+          const fresh = await loadSpotifyLocalIndex();
+          if (fresh.length) {
+            setSpotifyItems(fresh);
+            activeIndex = buildSpotifyIndex(fresh);
+          }
+        } catch {}
+      }
+
+      const pending = list.filter((t) => !resolveSpotifyItem(t, activeIndex)?.isImported);
+      if (!pending.length) {
+        return notify(list.length === 1 ? `"${list[0].title}" is already imported to Spotify` : "Selected tracks are already imported to Spotify");
+      }
+
+      const localUris = [];
+      const unindexed = [];
+      for (const t of pending) {
+        const sp = resolveSpotifyItem(t, activeIndex);
+        const lUri =
+          (sp?.uri?.startsWith("spotify:local:") ? sp.uri : "") ||
+          (sp?.localFileUri?.startsWith("spotify:local:") ? sp.localFileUri : "");
+        if (lUri) localUris.push(lUri);
+        else unindexed.push(t);
+      }
+
+      // Path 1: Open Spotify's official Import modal pre-loaded with exact track(s) (handles quota, disclosure, native upload)
+      if (localUris.length > 0 && openSpotifyImportModal(localUris)) {
+        if (localUris.length > 10) {
+          notify(`Opened Spotify Import for the first 10 of ${localUris.length} tracks (Spotify batch limit)`);
+        }
+        watchPostImportUpdates();
+        return;
+      }
+
+      // Path 2: Direct upload via Spotify's LibraryUserCustomizationAPI for tracks not yet in LocalFilesAPI
+      const lucApi = getSpotifyLucApi();
+      const uploadable = unindexed.filter((t) => t.spotify_compatible || t.ext === "wav");
+      if (lucApi?.queue?.submit && uploadable.length > 0) {
+        let started = 0;
+        for (const t of uploadable.slice(0, 10)) {
+          try {
+            await uploadTrackDirectlyToSpotify(lucApi, t);
+            started++;
+          } catch (err) {
+            notify(`Could not upload "${t.title}": ${err.message}`, true);
+          }
+        }
+        if (started > 0) {
+          notify(started === 1 ? `Uploading "${uploadable[0].title}" to Spotify…` : `Uploading ${plural(started, "track")} to Spotify…`);
+          watchPostImportUpdates();
+        }
+        return;
+      }
+
+      // Path 3: Warn if non-Spotify lossless format needs conversion, or open Spotify's Import dialog directly
+      if (unindexed.length > 0 && uploadable.length === 0) {
+        return notify("Convert FLAC/lossless tracks to M4A first before uploading to Spotify", true);
+      }
+      if (openSpotifyImportModal([])) {
+        notify("Opened Spotify Import — select the audio file(s) to upload");
+        watchPostImportUpdates();
+        return;
+      }
+      notify("Could not open Spotify Import dialog — make sure Local Files is enabled in Spotify Settings", true);
+    }
+
+    function getDefaultSortDir(field) {
+      return field === "recent" || field === "bitrate" || field === "duration" || field === "spotify" ? "desc" : "asc";
+    }
+
     function handleColumnSort(field) {
+      const defDir = getDefaultSortDir(field);
       if (sortBy === field) {
-        setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+        if (field === "recent") {
+          setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+        } else if (sortDir === defDir) {
+          // 2nd click: reverse direction
+          setSortDir(defDir === "asc" ? "desc" : "asc");
+        } else {
+          // 3rd click: clear sort back to default (Recently Added), matching Spotify
+          setSortBy("recent");
+          setSortDir("desc");
+        }
       } else {
         setSortBy(field);
-        setSortDir(field === "recent" || field === "bitrate" || field === "duration" ? "desc" : "asc");
+        setSortDir(defDir);
       }
+    }
+
+    function toggleTrackFilter(nextFilter) {
+      const next = trackFilter === nextFilter ? "all" : nextFilter;
+      navigateVault({ tab: "tracks", trackFilter: next }, { replace: true });
     }
 
     function toggleSelectTrack(id, shiftKey = false, visibleList = []) {
@@ -4743,10 +6032,6 @@
     const queryLower = deferredSearch.trim().toLowerCase();
 
     const spotifyIndex = React.useMemo(() => buildSpotifyIndex(spotifyItems), [spotifyItems]);
-    const spotifyUniqueCount = React.useMemo(
-      () => new Set(spotifyItems.map((x) => x.localFileUri || x.uri)).size,
-      [spotifyItems]
-    );
     const resolvedByTrackId = React.useMemo(() => {
       const m = new Map();
       if (!spotifyIndex.items.length) return m;
@@ -4756,6 +6041,37 @@
       }
       return m;
     }, [library.tracks, spotifyIndex]);
+
+    const importedCounts = React.useMemo(() => {
+      let imported = 0;
+      const total = (library.tracks || []).length;
+      for (const t of library.tracks || []) {
+        if (resolvedByTrackId.get(t.id)?.isImported) imported++;
+      }
+      return { imported, notImported: Math.max(0, total - imported) };
+    }, [library.tracks, resolvedByTrackId]);
+
+    const uploadJobByTrackId = React.useMemo(() => {
+      const m = new Map();
+      if (!lucJobs.length) return m;
+      const byUri = new Map();
+      const byTitle = new Map();
+      for (const j of lucJobs) {
+        if (j?.localFileUri) byUri.set(j.localFileUri, j);
+        const nt = normKey(j?.displayTitle || "");
+        if (nt) byTitle.set(nt, j);
+      }
+      for (const t of library.tracks || []) {
+        const sp = resolvedByTrackId.get(t.id);
+        const hit =
+          (sp?.uri && byUri.get(sp.uri)) ||
+          (sp?.localFileUri && byUri.get(sp.localFileUri)) ||
+          byTitle.get(normKey(t.title)) ||
+          null;
+        if (hit) m.set(t.id, hit);
+      }
+      return m;
+    }, [lucJobs, library.tracks, resolvedByTrackId]);
 
     const selectedIdSet = React.useMemo(() => new Set(selectedTrackIds), [selectedTrackIds]);
     const contextMenuTrackIdSet = React.useMemo(
@@ -4775,6 +6091,7 @@
       toggleSelect: toggleSelectTrack,
       goArtist: navigateToArtist,
       goAlbum: navigateToAlbum,
+      uploadSpotify: handleUploadToSpotify,
       openMenu: (t, isSelected, x, y, ctxTracks) => {
         const useMulti = isSelected && selectedTrackIds.length > 1;
         const menuTracks = useMulti
@@ -4804,7 +6121,11 @@
 
     const filteredTracks = React.useMemo(() => {
       let list = [...(library.tracks || [])];
-      if (trackFilter === "needs_meta") {
+      if (trackFilter === "imported") {
+        list = list.filter((t) => Boolean(resolvedByTrackId.get(t.id)?.isImported));
+      } else if (trackFilter === "not_imported") {
+        list = list.filter((t) => !resolvedByTrackId.get(t.id)?.isImported);
+      } else if (trackFilter === "needs_meta") {
         list = list.filter((t) => !t.has_artwork || t.artist === "Unknown Artist" || t.album === "Unknown Album");
       } else if (trackFilter === "duplicates") {
         list = list.filter((t) => t.is_duplicate);
@@ -4836,6 +6157,12 @@
           if (cmp !== 0) return cmp;
           return (b.is_recommended_keep ? 1 : 0) - (a.is_recommended_keep ? 1 : 0);
         }
+        if (sortBy === "spotify") {
+          const ai = resolvedByTrackId.get(a.id)?.isImported ? 1 : 0;
+          const bi = resolvedByTrackId.get(b.id)?.isImported ? 1 : 0;
+          if (ai !== bi) return dir * (ai - bi);
+          return (b.added_at || 0) - (a.added_at || 0);
+        }
         if (sortBy === "title") return dir * (a.title || "").localeCompare(b.title || "");
         if (sortBy === "artist") return dir * (a.primary_artist || a.artist || "").localeCompare(b.primary_artist || b.artist || "");
         if (sortBy === "album") return dir * (a.album || "").localeCompare(b.album || "");
@@ -4844,7 +6171,7 @@
         return dir * ((a.added_at || 0) - (b.added_at || 0));
       });
       return list;
-    }, [library.tracks, trackFilter, queryLower, sortBy, sortDir]);
+    }, [library.tracks, trackFilter, queryLower, sortBy, sortDir, resolvedByTrackId]);
 
     const filteredAlbums = React.useMemo(() => {
       let list = [...(library.albums || [])].filter(
@@ -4957,6 +6284,14 @@
           sortable
             ? h(
                 "button",
+                { className: `lv-col-sort ${sortBy === "spotify" ? "active" : ""}`, onClick: () => handleColumnSort("spotify") },
+                "Spotify",
+                sortArrow("spotify")
+              )
+            : h("span", null, "Spotify"),
+          sortable
+            ? h(
+                "button",
                 { className: `lv-col-sort ${sortBy === "bitrate" ? "active" : ""}`, onClick: () => handleColumnSort("bitrate") },
                 "Quality",
                 sortArrow("bitrate")
@@ -4980,13 +6315,19 @@
         tracksList.map((t, index) => {
           const spItem = resolvedByTrackId.get(t.id) || null;
           const isCurrent = Boolean(
-            spItem && (nowPlaying.uri === spItem.uri || (spItem.altSynced && nowPlaying.uri === spItem.altSynced.uri))
+            spItem &&
+              (nowPlaying.uri === spItem.uri ||
+                (spItem.altSynced && nowPlaying.uri === spItem.altSynced.uri) ||
+                (spItem.importedItem &&
+                  (nowPlaying.uri === spItem.importedItem.uri || nowPlaying.uri === spItem.importedItem.episodeUri)))
           );
           return h(TrackRow, {
             key: t.id,
             t,
             index,
             spReady: Boolean(spItem),
+            isImported: Boolean(spItem?.isImported),
+            uploadJob: uploadJobByTrackId.get(t.id) || null,
             isCurrent,
             isPlayingThis: Boolean(isCurrent && nowPlaying.isPlaying),
             isSelected: selectedIdSet.has(t.id),
@@ -5012,45 +6353,43 @@
       const anyNonNative = items.some((it) => !it.spotify_compatible);
       const extSet = Array.from(new Set(items.map((it) => (it.ext || "").toUpperCase()).filter(Boolean)));
       const extLabel = extSet.join(" / ") || "AUDIO";
-      const previewArt =
-        importMeta.artworkBase64 ||
-        importMeta.artworkUrl ||
-        (items.find((it) => it.artwork_url)?.artwork_url ? `${API_BASE}${items.find((it) => it.artwork_url).artwork_url}` : null);
+      const embeddedArtUrl = items.find((it) => it.artwork_url)?.artwork_url
+        ? `${API_BASE}${items.find((it) => it.artwork_url).artwork_url}`
+        : null;
+      const previewArt = importMeta.artworkBase64 || importMeta.artworkUrl || embeddedArtUrl;
 
-      const formatChoices = [
+      const formatOptions = [
         {
-          id: "keep_original",
+          value: "keep_original",
           label: isSingle
-            ? `Keep Original (${(first.ext || "").toUpperCase()}${first.bitrate ? ` · ${first.bitrate} kbps` : ""})`
+            ? `Keep Original (${(first.ext || "").toUpperCase()}${first.bitrate ? ` · ${first.bitrate}k` : ""})`
             : `Keep Original (${extLabel})`,
-          description: allNative
+          sub: allNative
             ? "Zero re-encoding — copies directly into Spotify Local Files"
-            : "Preserves original audio bytes untouched (WAV works on Desktop; FLAC/OGG/OPUS need M4A)",
-          badges: allNative ? ["Recommended", "Spotify Native"] : ["Zero Loss"],
+            : "Untouched source audio (WAV plays on Desktop; FLAC/OGG/OPUS need M4A)",
         },
         {
-          id: "m4a",
-          label: "Spotify Best (M4A · AAC 256k)",
-          description: "Universal Spotify Local Files support with embedded square artwork & clean tags",
-          badges: anyNonNative && !items.every((it) => it.spotify_compatible || it.ext === "wav") ? ["Recommended", "Spotify Native"] : ["Spotify Native"],
+          value: "m4a",
+          label: "Best for Spotify (M4A · AAC 256k)",
+          sub: "Universal Spotify compatibility with embedded square cover art",
         },
         {
-          id: "mp3",
+          value: "mp3",
           label: "MP3 (320 kbps)",
-          description: "Maximum compatibility across every player and device",
-          badges: ["Spotify Native"],
+          sub: "Maximum compatibility across every player and device",
         },
         ...(anyNonNative
           ? [
               {
-                id: "keep_and_m4a",
+                value: "keep_and_m4a",
                 label: "Keep Original + Spotify M4A",
-                description: "Archives the original lossless file and saves a Spotify-ready M4A copy alongside it",
-                badges: ["Lossless + Spotify"],
+                sub: "Archives original lossless file alongside a Spotify-ready M4A copy",
               },
             ]
           : []),
       ];
+
+      const artChoices = importArtResults.length > 0 ? importArtResults : importAi.artCandidates || [];
 
       return h(
         "div",
@@ -5058,19 +6397,15 @@
         importBatch.uploading &&
           h(
             "div",
-            { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "6px 0" } },
+            { style: { padding: "6px 0" } },
+            h("div", { style: { fontSize: 14, fontWeight: 600 } }, `Inspecting audio (${importBatch.uploadDone} / ${importBatch.uploadTotal})…`),
             h(
               "div",
-              { style: { flex: 1 } },
-              h("div", { style: { fontSize: 14, fontWeight: 600 } }, `Inspecting local audio (${importBatch.uploadDone} / ${importBatch.uploadTotal})…`),
-              h(
-                "div",
-                { className: "lv-progress-bar", style: { marginTop: 8 } },
-                h("div", {
-                  className: "lv-progress-fill",
-                  style: { width: `${Math.round((importBatch.uploadDone / Math.max(1, importBatch.uploadTotal)) * 100)}%` },
-                })
-              )
+              { className: "lv-progress-bar", style: { marginTop: 8 } },
+              h("div", {
+                className: "lv-progress-fill",
+                style: { width: `${Math.round((importBatch.uploadDone / Math.max(1, importBatch.uploadTotal)) * 100)}%` },
+              })
             )
           ),
 
@@ -5089,7 +6424,7 @@
               ),
               h(
                 "div",
-                null,
+                { style: { minWidth: 0 } },
                 h(
                   "div",
                   { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 4 } },
@@ -5097,8 +6432,8 @@
                     "span",
                     { style: { fontSize: 12, color: "var(--lv-subtext)" } },
                     isSingle
-                      ? `Local File · ${(first.ext || "").toUpperCase()}${first.bitrate ? ` · ${first.bitrate} kbps` : ""} · ${formatDuration(first.duration)} · ${formatSize(first.size)}`
-                      : `Local Import · ${plural(items.length, "file")} · ${extLabel} · ${formatDuration(totalDuration)}`
+                      ? `${(first.ext || "").toUpperCase()}${first.bitrate ? ` · ${first.bitrate} kbps` : ""} · ${formatDuration(first.duration)} · ${formatSize(first.size)}`
+                      : `${plural(items.length, "file")} · ${extLabel} · ${formatDuration(totalDuration)}`
                   ),
                   h(
                     "button",
@@ -5113,70 +6448,203 @@
                       },
                     },
                     h(Icon, { name: "plus", size: 13 }),
-                    "Add More"
+                    "Add Files"
                   )
                 ),
                 h(
                   "h3",
-                  { style: { margin: "0 0 3px", fontSize: 20, fontWeight: 700 } },
-                  isSingle ? importMeta.title || first.title || first.original_filename : importMeta.album || `${plural(items.length, "Audio File")} Ready to Import`
+                  { className: "lv-truncate", style: { margin: "0 0 3px", fontSize: 20, fontWeight: 700 } },
+                  isSingle ? importMeta.title || first.title || first.original_filename : importMeta.album || `${plural(items.length, "Track")} Ready to Import`
                 ),
                 h(
                   "div",
-                  { style: { fontSize: 13, color: "var(--lv-subtext)" } },
-                  isSingle ? importMeta.artist || first.artist || "Unknown Artist" : importMeta.artist || `${extLabel} · Preserves each track's tags unless overridden below`
+                  { className: "lv-truncate", style: { fontSize: 13, color: "var(--lv-subtext)" } },
+                  isSingle ? importMeta.artist || first.artist || "Unknown Artist" : importMeta.artist || "Per-track tags & AI cleanup ready"
                 ),
                 h(
                   "div",
-                  { className: "lv-best-banner" },
+                  { className: "lv-add-meta-row" },
                   h(
                     "div",
-                    null,
-                    h("div", { style: { fontSize: 11, color: "var(--lv-subtext)", textTransform: "uppercase", letterSpacing: "0.05em" } }, "Source Audio"),
-                    h(
-                      "div",
-                      { style: { fontSize: 14, fontWeight: 600, marginTop: 2 } },
-                      isSingle
-                        ? `${(first.ext || "").toUpperCase()} (${first.codec || "audio"})${first.bitrate ? ` · ${first.bitrate} kbps` : ""}${first.sample_rate ? ` · ${(first.sample_rate / 1000).toFixed(1)} kHz` : ""}`
-                        : `${plural(items.length, "track")} · ${extLabel}`
-                    )
+                    { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: 1, minWidth: 200 } },
+                    h("span", { style: { fontSize: 12, color: "var(--lv-subtext)" } }, "Format"),
+                    h(GlassSelect, {
+                      value: importBatch.formatChoice || "keep_original",
+                      options: formatOptions,
+                      onChange: (val) => setImportBatch((prev) => (prev ? { ...prev, formatChoice: val } : prev)),
+                      style: { width: "auto", minWidth: 210, height: 32, fontSize: 12.5 },
+                    })
                   ),
                   h(
                     "span",
-                    { style: { fontSize: 12, fontWeight: 600, color: allNative ? "var(--lv-success)" : "var(--lv-subtext)" } },
-                    allNative ? "Spotify Native" : "M4A conversion available"
+                    { style: { fontSize: 12, fontWeight: 500, color: allNative ? "var(--lv-success)" : "var(--lv-subtext)" } },
+                    allNative ? "Spotify Native" : "M4A conversion ready"
                   )
                 )
               )
             ),
 
-            h("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--lv-subtext)", marginBottom: 8 } }, "Output Format"),
+            // Compact inline AI auto-tagging status & optional hint refinement
             h(
               "div",
-              { className: "lv-format-grid" },
-              formatChoices.map((opt) =>
+              { className: "lv-ai-status-bar" },
+              h(
+                "div",
+                { className: `lv-ai-status-pill ${importAi.status === "done" ? "ready" : ""}` },
+                h(Icon, { name: "sparkles", size: 13 }),
+                importAi.status === "running"
+                  ? "AI tagging metadata & artwork…"
+                  : importAi.status === "done"
+                  ? `AI tagged${importAi.provider && importAi.provider !== "music-db" ? ` · ${importAi.provider}` : ""}${importAi.reason ? ` — ${importAi.reason}` : ""}`
+                  : importAi.status === "error"
+                  ? "AI tag unavailable — using file tags"
+                  : "Metadata"
+              ),
+              h(
+                "div",
+                { style: { display: "flex", alignItems: "center", gap: 4 } },
                 h(
                   "button",
                   {
-                    key: opt.id,
                     type: "button",
-                    className: `lv-format-option ${importBatch.formatChoice === opt.id ? "selected" : ""}`,
-                    onClick: () => setImportBatch((prev) => (prev ? { ...prev, formatChoice: opt.id } : prev)),
+                    className: "lv-btn lv-btn-sm lv-btn-ghost",
+                    onClick: () => setImportShowArtTools((v) => !v),
                   },
-                  h("div", { className: "lv-format-title" }, opt.label),
-                  h("div", { className: "lv-format-desc" }, opt.description),
-                  h(
-                    "div",
-                    { className: "lv-format-tags" },
-                    (opt.badges || []).map((b) =>
-                      h("span", { key: b, className: b === "Recommended" ? "lv-tag-accent" : b === "Spotify Native" ? "lv-tag-ok" : "" }, b)
-                    )
-                  )
+                  h(Icon, { name: "image", size: 12 }),
+                  importShowArtTools ? "Hide Art" : "Artwork"
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "lv-btn lv-btn-sm lv-btn-ghost",
+                    disabled: importAi.status === "running",
+                    onClick: () => setImportAi((prev) => ({ ...prev, showHint: !prev.showHint })),
+                  },
+                  h(Icon, { name: "sparkles", size: 12 }),
+                  importAi.showHint ? "Hide Hint" : "Refine AI"
                 )
               )
             ),
 
-            h("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--lv-subtext)", marginBottom: 8 } }, isSingle ? "Tags" : "Shared Tags (optional — leave blank to keep each file's tags)"),
+            importAi.showHint &&
+              h(
+                "div",
+                { className: "lv-hint-box" },
+                h("input", {
+                  className: "lv-input",
+                  style: { flex: 1, height: 32, fontSize: 12.5 },
+                  placeholder: 'Hint for AI — e.g. "Kanye West Yandhi leak (2018)"…',
+                  value: importAi.userHint,
+                  onChange: (e) => setImportAi((prev) => ({ ...prev, userHint: e.target.value })),
+                  onKeyDown: (e) => e.key === "Enter" && importAi.status !== "running" && runImportAiTag(items, importAi.userHint, true),
+                }),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "lv-btn lv-btn-sm lv-btn-primary",
+                    disabled: importAi.status === "running",
+                    onClick: () => runImportAiTag(items, importAi.userHint, true),
+                  },
+                  importAi.status === "running" ? "Tagging…" : "Re-tag"
+                )
+              ),
+
+            isSingle &&
+              (importAi.candidates || []).length > 1 &&
+              h(
+                "div",
+                { className: "lv-rank-pills", style: { marginTop: 0, marginBottom: 10 } },
+                importAi.candidates.map((cand, cIdx) =>
+                  h(
+                    "button",
+                    {
+                      key: `imp-c-${cIdx}`,
+                      type: "button",
+                      className: `lv-rank-pill ${importAi.selectedCand === cIdx ? "active" : ""}`,
+                      title: cand.reason || cand.label,
+                      onClick: () => applyImportCandidate(cIdx),
+                    },
+                    h("span", { className: "lv-rank-num" }, `#${cand.rank || cIdx + 1}`),
+                    h("span", null, cand.label || `${cand.artist} · ${cand.album}`)
+                  )
+                )
+              ),
+
+            // Compact Cover Art Strip (shown when AI found art or user opened Artwork tools)
+            (artChoices.length > 0 || importShowArtTools) &&
+              h(
+                "div",
+                { style: { marginBottom: 12 } },
+                importShowArtTools &&
+                  h(
+                    "div",
+                    { style: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 8 } },
+                    h("input", {
+                      className: "lv-input",
+                      style: { flex: 1, minWidth: 170, height: 32, fontSize: 12.5 },
+                      placeholder: "Search cover art…",
+                      value: importArtQuery,
+                      onChange: (e) => setImportArtQuery(e.target.value),
+                      onKeyDown: (e) => e.key === "Enter" && handleImportArtSearch(),
+                    }),
+                    h(
+                      "button",
+                      { type: "button", className: "lv-btn lv-btn-sm", disabled: importSearchingArt, onClick: handleImportArtSearch },
+                      importSearchingArt ? "Searching…" : "Search"
+                    ),
+                    h(
+                      "label",
+                      { className: "lv-btn lv-btn-sm", style: { cursor: "pointer" } },
+                      importMeta.artworkBase64 ? "Uploaded ✓" : "Upload",
+                      h("input", { type: "file", accept: "image/*", style: { display: "none" }, onChange: handleImportArtFile })
+                    )
+                  ),
+                (embeddedArtUrl || artChoices.length > 0) &&
+                  h(
+                    "div",
+                    { className: "lv-art-strip-compact" },
+                    embeddedArtUrl &&
+                      h(
+                        "button",
+                        {
+                          type: "button",
+                          className: `lv-art-thumb-btn ${!importMeta.artworkUrl && !importMeta.artworkBase64 ? "selected" : ""}`,
+                          title: "Keep file's embedded artwork",
+                          onClick: () => {
+                            importDirtyRef.current.add("artwork");
+                            setImportMeta((m) => ({ ...m, artworkUrl: "", fallbackArtworkUrl: "", artworkBase64: "" }));
+                          },
+                        },
+                        h("img", { src: embeddedArtUrl, alt: "Embedded" }),
+                        h("span", { className: "lv-art-thumb-tag" }, "File")
+                      ),
+                    artChoices.slice(0, 6).map((a, idx) =>
+                      h(
+                        "button",
+                        {
+                          key: a.url,
+                          type: "button",
+                          className: `lv-art-thumb-btn ${importMeta.artworkUrl === a.url ? "selected" : ""}`,
+                          title: `${a.album || a.title || a.label} (${a.source || "Web"})`,
+                          onClick: () => {
+                            importDirtyRef.current.add("artwork");
+                            setImportMeta((m) => ({
+                              ...m,
+                              artworkUrl: a.url,
+                              fallbackArtworkUrl: a.thumb || "",
+                              artworkBase64: "",
+                            }));
+                          },
+                        },
+                        h("img", { src: a.thumb || a.url, alt: a.album || a.title || `Art ${idx + 1}` }),
+                        h("span", { className: "lv-art-thumb-tag" }, `#${a.rank || idx + 1}`)
+                      )
+                    )
+                  )
+              ),
+
             h(
               "div",
               { className: "lv-form-grid" },
@@ -5188,7 +6656,10 @@
                   h("input", {
                     className: "lv-input",
                     value: importMeta.title,
-                    onChange: (e) => setImportMeta({ ...importMeta, title: e.target.value }),
+                    onChange: (e) => {
+                      importDirtyRef.current.add("title");
+                      setImportMeta({ ...importMeta, title: e.target.value });
+                    },
                   })
                 ),
               h(
@@ -5198,11 +6669,12 @@
                 h(MultiArtistCombobox, {
                   value: importMeta.artist,
                   onChange: (val) => {
+                    importDirtyRef.current.add("artist");
                     const firstArt = splitArtistString(val)[0] || val;
                     setImportMeta({ ...importMeta, artist: val, album_artist: isSingle ? firstArt : importMeta.album_artist || firstArt });
                   },
                   options: artistOptionsForProbe,
-                  placeholder: isSingle ? "Pick or type artists…" : "Keep per-file artists…",
+                  placeholder: isSingle ? "Pick or type artists…" : "Override artists (optional)…",
                 })
               ),
               h(
@@ -5218,20 +6690,25 @@
                       type: "button",
                       className: `lv-pill ${["single", "singles"].includes((importMeta.album || "").trim().toLowerCase()) ? "active" : ""}`,
                       style: { height: 21, padding: "0 8px", fontSize: 10.5 },
-                      onClick: () =>
+                      onClick: () => {
+                        importDirtyRef.current.add("album");
                         setImportMeta({
                           ...importMeta,
                           album: ["single", "singles"].includes((importMeta.album || "").trim().toLowerCase()) ? "" : "Single",
-                        }),
+                        });
+                      },
                     },
                     ["single", "singles"].includes((importMeta.album || "").trim().toLowerCase()) ? "Single ✓" : "Single"
                   )
                 ),
                 h(SearchableCombobox, {
                   value: importMeta.album,
-                  onChange: (val) => setImportMeta({ ...importMeta, album: val }),
+                  onChange: (val) => {
+                    importDirtyRef.current.add("album");
+                    setImportMeta({ ...importMeta, album: val });
+                  },
                   options: albumOptionsForProbe,
-                  placeholder: isSingle ? "Pick album or mark Single…" : "Keep per-file album or pick one…",
+                  placeholder: isSingle ? "Pick album or mark Single…" : "Shared album (optional)…",
                   iconName: "album",
                 })
               ),
@@ -5243,77 +6720,12 @@
                   className: "lv-input",
                   placeholder: isSingle ? "2026" : "Keep existing",
                   value: importMeta.year,
-                  onChange: (e) => setImportMeta({ ...importMeta, year: e.target.value }),
+                  onChange: (e) => {
+                    importDirtyRef.current.add("year");
+                    setImportMeta({ ...importMeta, year: e.target.value });
+                  },
                 })
               )
-            ),
-
-            // Optional Cover Artwork picker (kept compact & clean)
-            h(
-              "div",
-              { style: { marginBottom: 16 } },
-              h("div", { style: { fontSize: 11.5, fontWeight: 600, color: "var(--lv-subtext)", marginBottom: 6 } }, "Cover Artwork (optional — keeps embedded art if blank)"),
-              h(
-                "div",
-                { style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" } },
-                h("input", {
-                  className: "lv-input",
-                  style: { flex: 1, minWidth: 180, height: 32, fontSize: 12.5 },
-                  placeholder: "Search cover art (e.g. Turbo Grafx 16, Yandhi)…",
-                  value: importArtQuery,
-                  onChange: (e) => setImportArtQuery(e.target.value),
-                  onKeyDown: (e) => e.key === "Enter" && handleImportArtSearch(),
-                }),
-                h(
-                  "button",
-                  { type: "button", className: "lv-btn lv-btn-sm", disabled: importSearchingArt, onClick: handleImportArtSearch },
-                  h(Icon, { name: "image", size: 13 }),
-                  importSearchingArt ? "Searching…" : "Find Art"
-                ),
-                h(
-                  "label",
-                  { className: "lv-btn lv-btn-sm", style: { cursor: "pointer" } },
-                  importMeta.artworkBase64 ? "Image Selected ✓" : "Upload Art",
-                  h("input", { type: "file", accept: "image/*", style: { display: "none" }, onChange: handleImportArtFile })
-                ),
-                (importMeta.artworkUrl || importMeta.artworkBase64) &&
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "lv-btn lv-btn-sm lv-btn-ghost",
-                      onClick: () => setImportMeta((m) => ({ ...m, artworkUrl: "", fallbackArtworkUrl: "", artworkBase64: "" })),
-                    },
-                    "Reset"
-                  )
-              ),
-              importArtResults.length > 0 &&
-                h(
-                  "div",
-                  { className: "lv-art-grid" },
-                  importArtResults.map((a, idx) =>
-                    h(
-                      "button",
-                      {
-                        key: a.url,
-                        type: "button",
-                        className: `lv-art-pick ${importMeta.artworkUrl === a.url ? "selected" : ""}`,
-                        style: { position: "relative" },
-                        onClick: () =>
-                          setImportMeta((m) => ({
-                            ...m,
-                            artworkUrl: a.url,
-                            fallbackArtworkUrl: a.thumb || "",
-                            artworkBase64: "",
-                          })),
-                      },
-                      h("span", { className: "lv-art-choice-badge" }, `#${a.rank || idx + 1}`),
-                      h("img", { src: a.thumb || a.url, alt: a.album || a.title }),
-                      h("div", { className: "lv-truncate", style: { fontSize: 10.5, marginTop: 4, fontWeight: 600 } }, a.album || a.title),
-                      h("div", { className: "lv-truncate", style: { fontSize: 9.5, color: "var(--lv-subtext)" } }, `${a.source || "Web"}${a.score ? ` · ${a.score}%` : ""}`)
-                    )
-                  )
-                )
             ),
 
             !isSingle &&
@@ -5346,8 +6758,9 @@
                 h(
                   "div",
                   { className: "lv-playlist-entries" },
-                  items.map((it, idx) =>
-                    h(
+                  items.map((it, idx) => {
+                    const aiT = importAi.itemTags?.[it.stage_id];
+                    return h(
                       "label",
                       { key: it.stage_id, className: "lv-playlist-row", style: { cursor: "pointer" } },
                       h("input", {
@@ -5356,12 +6769,12 @@
                         onChange: (e) => setImportSelected({ ...importSelected, [it.stage_id]: e.target.checked }),
                       }),
                       h("span", { style: { width: 22, color: "var(--lv-subtext)", fontSize: 12 } }, idx + 1),
-                      h("span", { className: "lv-truncate", style: { flex: 1, fontWeight: 500 } }, it.title || it.original_filename),
-                      h("span", { className: "lv-truncate", style: { color: "var(--lv-subtext)", maxWidth: 180 } }, it.artist || "Unknown Artist"),
+                      h("span", { className: "lv-truncate", style: { flex: 1, fontWeight: 500 } }, aiT?.title || it.title || it.original_filename),
+                      h("span", { className: "lv-truncate", style: { color: "var(--lv-subtext)", maxWidth: 180 } }, aiT?.artist || it.artist || "Unknown Artist"),
                       h("span", { style: { color: "var(--lv-subtext)", fontSize: 11, fontVariantNumeric: "tabular-nums" } }, `${(it.ext || "").toUpperCase()}${it.bitrate ? ` · ${it.bitrate}k` : ""}`),
                       h("span", { style: { color: "var(--lv-subtext)", fontSize: 12, fontVariantNumeric: "tabular-nums" } }, formatDuration(it.duration))
-                    )
-                  )
+                    );
+                  })
                 )
               ),
 
@@ -5390,6 +6803,13 @@
     }
 
     function renderDownloadTab() {
+      const probeFormatOptions = (probeResult?.format_options || []).map((opt) => ({
+        value: opt.id,
+        label: opt.label,
+        sub: opt.description,
+      }));
+      const probePreviewArt = probeAi.chosenArtUrl || probeResult?.thumbnail || null;
+
       return h(
         "div",
         {
@@ -5418,6 +6838,17 @@
           },
         }),
         h(
+          "button",
+          {
+            type: "button",
+            className: "lv-btn lv-btn-sm lv-btn-ghost",
+            style: { marginBottom: 14 },
+            onClick: () => navigateVault({ tab: "tracks" }),
+          },
+          h(Icon, { name: "back", size: 14 }),
+          "Library"
+        ),
+        h(
           "div",
           {
             className: `lv-dropzone ${isDragOver ? "dragover" : ""}`,
@@ -5429,12 +6860,12 @@
           h(
             "h2",
             { className: "lv-drop-title" },
-            isDragOver ? (dragKind === "file" ? "Drop Audio Files to Import" : "Drop Link to Inspect") : "Drop a Link or Music File"
+            isDragOver ? (dragKind === "file" ? "Drop Audio Files to Import" : "Drop Link to Inspect") : "Add Music"
           ),
           h(
             "p",
             { className: "lv-drop-sub" },
-            "Paste a URL to download in best quality, or drag & drop local audio files and folders to tag, convert, and save straight into Spotify Local Files."
+            "Paste a link or drop audio files and folders — tags and cover art are automatically cleaned with AI."
           ),
           h(
             "div",
@@ -5459,7 +6890,7 @@
               "button",
               {
                 type: "button",
-                className: "lv-btn lv-btn-sm",
+                className: "lv-btn lv-btn-sm lv-btn-ghost",
                 disabled: !online || Boolean(importBatch?.uploading),
                 onClick: () => {
                   if (fileInputRef.current) {
@@ -5470,8 +6901,7 @@
               },
               h(Icon, { name: "upload", size: 13 }),
               "Choose Audio Files…"
-            ),
-            h("span", { className: "lv-platforms", style: { marginTop: 0 } }, "YouTube · SoundCloud · Bandcamp · Playlists  |  MP3 · M4A · WAV · FLAC · AIFF · OGG · OPUS")
+            )
           )
         ),
 
@@ -5487,64 +6917,171 @@
               h(
                 "div",
                 { className: "lv-probe-art", style: { overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" } },
-                h(SafeArt, { src: probeResult.thumbnail, iconSize: 34 })
+                h(SafeArt, { src: probePreviewArt, iconSize: 34 })
               ),
               h(
                 "div",
-                null,
-                h("div", { style: { fontSize: 12, color: "var(--lv-subtext)", marginBottom: 4 } }, `${probeResult.extractor || "Web"} · ${probeResult.kind === "playlist" ? plural(probeResult.track_count, "track") : formatDuration(probeResult.duration)}`),
-                h("h3", { style: { margin: "0 0 3px", fontSize: 20, fontWeight: 700 } }, probeResult.title),
-                h("div", { style: { fontSize: 13, color: "var(--lv-subtext)" } }, probeResult.artist),
+                { style: { minWidth: 0 } },
                 h(
                   "div",
-                  { className: "lv-best-banner" },
+                  { style: { fontSize: 12, color: "var(--lv-subtext)", marginBottom: 4 } },
+                  `${probeResult.extractor || "Web"} · ${probeResult.kind === "playlist" ? plural(probeResult.track_count, "track") : formatDuration(probeResult.duration)}${probeResult.best_source?.label ? ` · ${probeResult.best_source.label}` : ""}`
+                ),
+                h("h3", { className: "lv-truncate", style: { margin: "0 0 3px", fontSize: 20, fontWeight: 700 } }, metaDraft.title || probeResult.title),
+                h("div", { className: "lv-truncate", style: { fontSize: 13, color: "var(--lv-subtext)" } }, metaDraft.artist || probeResult.artist),
+                h(
+                  "div",
+                  { className: "lv-add-meta-row" },
                   h(
                     "div",
-                    null,
-                    h("div", { style: { fontSize: 11, color: "var(--lv-subtext)", textTransform: "uppercase", letterSpacing: "0.05em" } }, "Best Available Source"),
-                    h("div", { style: { fontSize: 14, fontWeight: 600, marginTop: 2 } }, probeResult.best_source?.label || "Best Audio")
+                    { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: 1, minWidth: 200 } },
+                    h("span", { style: { fontSize: 12, color: "var(--lv-subtext)" } }, "Format"),
+                    h(GlassSelect, {
+                      value: selectedFormat,
+                      options: probeFormatOptions,
+                      onChange: setSelectedFormat,
+                      style: { width: "auto", minWidth: 220, height: 32, fontSize: 12.5 },
+                    })
                   ),
                   h(
                     "span",
-                    { style: { fontSize: 12, fontWeight: 600, color: probeResult.best_source?.spotify_native ? "var(--lv-success)" : "var(--lv-subtext)" } },
+                    { style: { fontSize: 12, fontWeight: 500, color: probeResult.best_source?.spotify_native ? "var(--lv-success)" : "var(--lv-subtext)" } },
                     probeResult.best_source?.spotify_native ? "Spotify Native" : "Auto-packaged for Spotify"
                   )
                 )
               )
             ),
 
-            h("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--lv-subtext)", marginBottom: 8 } }, "Output Format"),
+            // Inline AI Auto-Tag status & optional hint
             h(
               "div",
-              { className: "lv-format-grid" },
-              (probeResult.format_options || []).map((opt) =>
-                h(
-                  "button",
-                  {
-                    key: opt.id,
-                    type: "button",
-                    className: `lv-format-option ${selectedFormat === opt.id ? "selected" : ""}`,
-                    onClick: () => setSelectedFormat(opt.id),
-                  },
-                  h("div", { className: "lv-format-title" }, opt.label),
-                  h("div", { className: "lv-format-desc" }, opt.description),
-                  h(
-                    "div",
-                    { className: "lv-format-tags" },
-                    (opt.badges || []).map((b) =>
-                      h("span", { key: b, className: b === "Recommended" ? "lv-tag-accent" : b === "Spotify Native" ? "lv-tag-ok" : "" }, b)
-                    )
-                  )
-                )
+              { className: "lv-ai-status-bar" },
+              h(
+                "div",
+                { className: `lv-ai-status-pill ${probeAi.status === "done" ? "ready" : ""}` },
+                h(Icon, { name: "sparkles", size: 13 }),
+                probeAi.status === "running"
+                  ? "AI tagging metadata & cover art…"
+                  : probeAi.status === "done"
+                  ? `AI tagged${probeAi.provider && probeAi.provider !== "music-db" ? ` · ${probeAi.provider}` : ""}${probeAi.reason ? ` — ${probeAi.reason}` : ""}`
+                  : probeAi.status === "error"
+                  ? "AI tag unavailable — using source tags"
+                  : "Tags"
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "lv-btn lv-btn-sm lv-btn-ghost",
+                  disabled: probeAi.status === "running",
+                  onClick: () => setProbeAi((prev) => ({ ...prev, showHint: !prev.showHint })),
+                },
+                h(Icon, { name: "sparkles", size: 12 }),
+                probeAi.showHint ? "Hide Hint" : "Refine AI"
               )
             ),
 
-            h("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--lv-subtext)", marginBottom: 8 } }, "Tags"),
+            probeAi.showHint &&
+              h(
+                "div",
+                { className: "lv-hint-box" },
+                h("input", {
+                  className: "lv-input",
+                  style: { flex: 1, height: 32, fontSize: 12.5 },
+                  placeholder: 'Hint for AI — e.g. "Kanye West Bully (2025)" or "Playboi Carti WLR V1"…',
+                  value: probeAi.userHint,
+                  onChange: (e) => setProbeAi((prev) => ({ ...prev, userHint: e.target.value })),
+                  onKeyDown: (e) => e.key === "Enter" && probeAi.status !== "running" && runProbeAiTag(probeResult, probeAi.userHint, true),
+                }),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "lv-btn lv-btn-sm lv-btn-primary",
+                    disabled: probeAi.status === "running",
+                    onClick: () => runProbeAiTag(probeResult, probeAi.userHint, true),
+                  },
+                  probeAi.status === "running" ? "Tagging…" : "Re-tag"
+                )
+              ),
+
+            probeResult.kind !== "playlist" &&
+              (probeAi.candidates || []).length > 1 &&
+              h(
+                "div",
+                { className: "lv-rank-pills", style: { marginTop: 0, marginBottom: 10 } },
+                probeAi.candidates.map((cand, cIdx) =>
+                  h(
+                    "button",
+                    {
+                      key: `probe-c-${cIdx}`,
+                      type: "button",
+                      className: `lv-rank-pill ${probeAi.selectedCand === cIdx ? "active" : ""}`,
+                      title: cand.reason || cand.label,
+                      onClick: () => applyProbeCandidate(cIdx),
+                    },
+                    h("span", { className: "lv-rank-num" }, `#${cand.rank || cIdx + 1}`),
+                    h("span", null, cand.label || `${cand.artist} · ${cand.album}`)
+                  )
+                )
+              ),
+
+            // Compact cover art picker strip (Source thumbnail + AI ranked covers)
+            (probeAi.artCandidates || []).length > 0 &&
+              h(
+                "div",
+                { className: "lv-art-strip-compact" },
+                probeResult.thumbnail &&
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: `lv-art-thumb-btn ${!probeAi.chosenArtUrl ? "selected" : ""}`,
+                      title: "Use source thumbnail",
+                      onClick: () => {
+                        probeDirtyRef.current.add("artwork");
+                        setProbeAi((prev) => ({ ...prev, chosenArtUrl: "", chosenArtThumb: "" }));
+                      },
+                    },
+                    h("img", { src: probeResult.thumbnail, alt: "Source" }),
+                    h("span", { className: "lv-art-thumb-tag" }, "Source")
+                  ),
+                probeAi.artCandidates.slice(0, 6).map((a, idx) =>
+                  h(
+                    "button",
+                    {
+                      key: a.url,
+                      type: "button",
+                      className: `lv-art-thumb-btn ${probeAi.chosenArtUrl === a.url ? "selected" : ""}`,
+                      title: `${a.album || a.title || a.label} (${a.source || "Web"})`,
+                      onClick: () => {
+                        probeDirtyRef.current.add("artwork");
+                        setProbeAi((prev) => ({ ...prev, chosenArtUrl: a.url, chosenArtThumb: a.thumb || "" }));
+                      },
+                    },
+                    h("img", { src: a.thumb || a.url, alt: a.album || a.title || `Cover ${idx + 1}` }),
+                    h("span", { className: "lv-art-thumb-tag" }, `#${a.rank || idx + 1}`)
+                  )
+                )
+              ),
+
             h(
               "div",
               { className: "lv-form-grid" },
               probeResult.kind !== "playlist" &&
-                h("div", { className: "lv-field" }, h("label", null, "Title"), h("input", { className: "lv-input", value: metaDraft.title, onChange: (e) => setMetaDraft({ ...metaDraft, title: e.target.value }) })),
+                h(
+                  "div",
+                  { className: "lv-field" },
+                  h("label", null, "Title"),
+                  h("input", {
+                    className: "lv-input",
+                    value: metaDraft.title,
+                    onChange: (e) => {
+                      probeDirtyRef.current.add("title");
+                      setMetaDraft({ ...metaDraft, title: e.target.value });
+                    },
+                  })
+                ),
               h(
                 "div",
                 { className: "lv-field" },
@@ -5552,6 +7089,7 @@
                 h(MultiArtistCombobox, {
                   value: metaDraft.artist,
                   onChange: (val) => {
+                    probeDirtyRef.current.add("artist");
                     const firstArt = splitArtistString(val)[0] || val;
                     setMetaDraft({ ...metaDraft, artist: val, album_artist: firstArt });
                   },
@@ -5572,24 +7110,42 @@
                       type: "button",
                       className: `lv-pill ${["single", "singles"].includes((metaDraft.album || "").trim().toLowerCase()) ? "active" : ""}`,
                       style: { height: 21, padding: "0 8px", fontSize: 10.5 },
-                      onClick: () =>
+                      onClick: () => {
+                        probeDirtyRef.current.add("album");
                         setMetaDraft({
                           ...metaDraft,
                           album: ["single", "singles"].includes((metaDraft.album || "").trim().toLowerCase()) ? "" : "Single",
-                        }),
+                        });
+                      },
                     },
                     ["single", "singles"].includes((metaDraft.album || "").trim().toLowerCase()) ? "Single ✓" : "Single"
                   )
                 ),
                 h(SearchableCombobox, {
                   value: metaDraft.album,
-                  onChange: (val) => setMetaDraft({ ...metaDraft, album: val }),
+                  onChange: (val) => {
+                    probeDirtyRef.current.add("album");
+                    setMetaDraft({ ...metaDraft, album: val });
+                  },
                   options: albumOptionsForProbe,
                   placeholder: "Pick album or mark Single…",
                   iconName: "album",
                 })
               ),
-              h("div", { className: "lv-field" }, h("label", null, "Year"), h("input", { className: "lv-input", placeholder: "2026", value: metaDraft.year, onChange: (e) => setMetaDraft({ ...metaDraft, year: e.target.value }) }))
+              h(
+                "div",
+                { className: "lv-field" },
+                h("label", null, "Year"),
+                h("input", {
+                  className: "lv-input",
+                  placeholder: "2026",
+                  value: metaDraft.year,
+                  onChange: (e) => {
+                    probeDirtyRef.current.add("year");
+                    setMetaDraft({ ...metaDraft, year: e.target.value });
+                  },
+                })
+              )
             ),
 
             probeResult.kind === "playlist" &&
@@ -5610,24 +7166,36 @@
                 h(
                   "div",
                   { className: "lv-playlist-entries" },
-                  probeResult.entries.map((entry) =>
-                    h(
+                  probeResult.entries.map((entry) => {
+                    const aiE = probeAi.entryMap?.[entry.index];
+                    return h(
                       "label",
                       { key: entry.index, className: "lv-playlist-row", style: { cursor: "pointer" } },
                       h("input", { type: "checkbox", checked: Boolean(selectedEntries[entry.index]), onChange: (e) => setSelectedEntries({ ...selectedEntries, [entry.index]: e.target.checked }) }),
                       h("span", { style: { width: 22, color: "var(--lv-subtext)", fontSize: 12 } }, entry.index),
-                      h("span", { className: "lv-truncate", style: { flex: 1, fontWeight: 500 } }, entry.title),
-                      h("span", { className: "lv-truncate", style: { color: "var(--lv-subtext)", maxWidth: 180 } }, entry.artist),
+                      h("span", { className: "lv-truncate", style: { flex: 1, fontWeight: 500 } }, aiE?.title || entry.title),
+                      h("span", { className: "lv-truncate", style: { color: "var(--lv-subtext)", maxWidth: 180 } }, aiE?.artist || entry.artist),
                       h("span", { style: { color: "var(--lv-subtext)", fontSize: 12 } }, formatDuration(entry.duration))
-                    )
-                  )
+                    );
+                  })
                 )
               ),
 
             h(
               "div",
               { style: { display: "flex", justifyContent: "flex-end", gap: 8 } },
-              h("button", { className: "lv-btn lv-btn-ghost", onClick: () => setProbeResult(null) }, "Cancel"),
+              h(
+                "button",
+                {
+                  className: "lv-btn lv-btn-ghost",
+                  onClick: () => {
+                    probeReqIdRef.current += 1;
+                    setProbeResult(null);
+                    setProbeAi(EMPTY_PROBE_AI);
+                  },
+                },
+                "Cancel"
+              ),
               h("button", { className: "lv-btn lv-btn-primary", onClick: handleQueueDownload }, h(Icon, { name: "download", size: 14 }), probeResult.kind === "playlist" ? "Download Selected" : "Download")
             )
           ),
@@ -5639,7 +7207,7 @@
             h(
               "div",
               { className: "lv-section-title" },
-              h("span", null, `Queue (${jobs.length})`),
+              h("span", null, `Downloads (${jobs.length})`),
               jobs.some((j) => ["completed", "error", "cancelled"].includes(j.status)) &&
                 h(
                   "button",
@@ -5711,12 +7279,21 @@
     function renderAlbumsTab() {
       if (selectedAlbumId) {
         const album = (library.albums || []).find((a) => a.id === selectedAlbumId);
-        if (!album) { setSelectedAlbumId(null); return null; }
+        if (!album) {
+          return (library.tracks || []).length === 0
+            ? h("div", { className: "lv-empty" }, "Loading album…")
+            : h(
+                "div",
+                { className: "lv-empty" },
+                h("div", { style: { marginBottom: 12 } }, "Album not found."),
+                h("button", { className: "lv-btn lv-btn-sm", onClick: () => navigateVault({ tab: "albums" }) }, "Back to Albums")
+              );
+        }
         const albumTracks = album.track_ids.map((id) => tracksById.get(id)).filter(Boolean);
         return h(
           "div",
           null,
-          h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost", style: { marginBottom: 12 }, onClick: () => setSelectedAlbumId(null) }, h(Icon, { name: "back", size: 14 }), "Albums"),
+          h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost", style: { marginBottom: 12 }, onClick: () => navigateVault({ tab: "albums" }) }, h(Icon, { name: "back", size: 14 }), "Albums"),
           h(
             "div",
             { className: "lv-detail-hero" },
@@ -5724,18 +7301,18 @@
             h(
               "div",
               { style: { flex: 1, minWidth: 220 } },
-              h("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--lv-subtext)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 } }, "Local Album"),
+              h("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--lv-subtext)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 } }, "Album"),
               h("h2", { style: { margin: "0 0 8px", fontSize: 32, fontWeight: 700, letterSpacing: "-0.03em" } }, album.name),
               h(
                 "div",
-                { style: { fontSize: 14, color: "var(--lv-subtext)", marginBottom: 16, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
+                { style: { fontSize: 14, color: "var(--lv-subtext)", marginBottom: 18, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
                 h("button", { type: "button", className: "lv-link-btn", style: { fontWeight: 600, color: "var(--lv-text)" }, onClick: () => navigateToArtist(album.artist) }, album.artist),
                 album.year ? `· ${album.year}` : null,
                 `· ${plural(album.track_count, "track")} · ${formatDuration(album.total_duration)}`
               ),
               h(
                 "div",
-                { style: { display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" } },
+                { style: { display: "flex", gap: 10, alignItems: "center" } },
                 h(
                   "button",
                   {
@@ -5745,13 +7322,12 @@
                   },
                   h(Icon, { name: isCollectionPlaying(albumTracks, `album:${album.id}`) && nowPlaying.isPlaying ? "pause" : "play", size: 20 })
                 ),
-                h("button", { className: "lv-btn", onClick: () => setEditingTracks({ mode: "batch", tracks: albumTracks }) }, h(Icon, { name: "edit", size: 14 }), "Edit Album"),
-                h("button", { className: "lv-btn", onClick: () => setAiModalState({ tracks: albumTracks, mode: "selected" }) }, h(Icon, { name: "sparkles", size: 14 }), "AI Clean"),
                 h(
                   "button",
                   {
-                    className: "lv-btn lv-btn-icon",
-                    title: "More actions",
+                    type: "button",
+                    className: "lv-glass-icon-btn",
+                    title: "Album options",
                     onClick: (e) => {
                       const r = e.currentTarget.getBoundingClientRect();
                       setContextMenu({ tracks: albumTracks, x: r.left, y: r.bottom + 6, contextTracks: albumTracks });
@@ -5796,60 +7372,17 @@
               )
             )
           ),
-        h(
-          "div",
-          { className: "lv-toolbar" },
-          h(
-            "div",
-            { className: "lv-filter-pills" },
-            h(
-              "button",
-              {
-                className: `lv-pill ${effectiveAlbumView === "albums" ? "active" : ""}`,
-                onClick: () => setAlbumView("albums"),
-              },
-              `Albums (${filteredAlbums.length})`
-            ),
-            filteredSingles.length > 0 &&
-              h(
-                "button",
-                {
-                  className: `lv-pill ${effectiveAlbumView === "singles" ? "active" : ""}`,
-                  onClick: () => setAlbumView("singles"),
-                },
-                `Singles (${filteredSingles.length})`
-              )
-          ),
-          effectiveAlbumView === "albums" &&
-            h(GlassSelect, {
-              pill: true,
-              value: albumSort,
-              sortDir: albumSortDir,
-              onToggleDir: () => setAlbumSortDir((d) => (d === "asc" ? "desc" : "asc")),
-              onChange: (v) => {
-                setAlbumSort(v);
-                setAlbumSortDir(v === "recent" || v === "tracks" || v === "year" ? "desc" : "asc");
-              },
-              options: [
-                { value: "name", label: "Album Name" },
-                { value: "artist", label: "Artist" },
-                { value: "year", label: "Year" },
-                { value: "recent", label: "Recently Added" },
-                { value: "tracks", label: "Track Count" },
-              ],
-            })
-        ),
         effectiveAlbumView === "singles"
           ? renderTrackTable(filteredSingles, { sortable: false })
           : !filteredAlbums.length
-          ? h("div", { className: "lv-empty" }, "No full albums yet — switch to Singles above to view individual tracks.")
+          ? h("div", { className: "lv-empty" }, "No full albums yet — switch to Singles to view standalone tracks.")
           : h(
               "div",
               { className: "lv-card-grid" },
               filteredAlbums.map((alb) =>
                 h(
                   "div",
-                  { key: alb.id, className: "lv-media-card", onClick: () => setSelectedAlbumId(alb.id) },
+                  { key: alb.id, className: "lv-media-card", onClick: () => navigateVault({ tab: "albums", selectedAlbumId: alb.id }) },
                   h(CoverArt, {
                     artworkUrl: alb.artwork_url,
                     onPlay: () => {
@@ -5858,8 +7391,7 @@
                     },
                   }),
                   h("div", { className: "lv-card-title" }, alb.name),
-                  h("div", { className: "lv-card-sub" }, `${alb.artist}${alb.year ? ` · ${alb.year}` : ""}`),
-                  h("div", { className: "lv-card-meta" }, `${plural(alb.track_count, "track")} · ${alb.formats.slice(0, 2).join(" / ")}`)
+                  h("div", { className: "lv-card-sub" }, `${alb.artist}${alb.year ? ` · ${alb.year}` : ""}`)
                 )
               )
             )
@@ -5869,7 +7401,16 @@
     function renderArtistsTab() {
       if (selectedArtistId) {
         const artist = (library.artists || []).find((a) => a.id === selectedArtistId);
-        if (!artist) { setSelectedArtistId(null); return null; }
+        if (!artist) {
+          return (library.tracks || []).length === 0
+            ? h("div", { className: "lv-empty" }, "Loading artist…")
+            : h(
+                "div",
+                { className: "lv-empty" },
+                h("div", { style: { marginBottom: 12 } }, "Artist not found."),
+                h("button", { className: "lv-btn lv-btn-sm", onClick: () => navigateVault({ tab: "artists" }) }, "Back to Artists")
+              );
+        }
         const artistTracks = artist.track_ids.map((id) => tracksById.get(id)).filter(Boolean);
         const artistAlbIdSet = new Set(artist.album_ids || []);
         const artistTrackIdSet = new Set(artist.track_ids || []);
@@ -5887,7 +7428,7 @@
         return h(
           "div",
           null,
-          h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost", style: { marginBottom: 12 }, onClick: () => setSelectedArtistId(null) }, h(Icon, { name: "back", size: 14 }), "Artists"),
+          h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost", style: { marginBottom: 12 }, onClick: () => navigateVault({ tab: "artists" }) }, h(Icon, { name: "back", size: 14 }), "Artists"),
           h(
             "div",
             { className: "lv-detail-hero" },
@@ -5909,16 +7450,16 @@
             h(
               "div",
               { style: { flex: 1, minWidth: 220 } },
-              h("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--lv-subtext)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 } }, "Local Artist"),
+              h("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--lv-subtext)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 } }, "Artist"),
               h("h2", { style: { margin: "0 0 8px", fontSize: 34, fontWeight: 700, letterSpacing: "-0.03em" } }, artist.name),
               h(
                 "div",
-                { style: { fontSize: 14, color: "var(--lv-subtext)", marginBottom: 16 } },
+                { style: { fontSize: 14, color: "var(--lv-subtext)", marginBottom: 18 } },
                 `${artistAlbums.length > 0 ? `${plural(artistAlbums.length, "album")} · ` : ""}${plural(artist.track_count, "track")} · ${formatDuration(artist.total_duration)}`
               ),
               h(
                 "div",
-                { style: { display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" } },
+                { style: { display: "flex", gap: 10, alignItems: "center" } },
                 h(
                   "button",
                   {
@@ -5928,10 +7469,19 @@
                   },
                   h(Icon, { name: isCollectionPlaying(artistTracks, `artist:${artist.id}`) && nowPlaying.isPlaying ? "pause" : "play", size: 20 })
                 ),
-                h("button", { className: "lv-btn", onClick: () => setEditingTracks({ mode: "batch", tracks: artistTracks }) }, h(Icon, { name: "edit", size: 14 }), "Edit All"),
-                artist.name !== "Unknown Artist" &&
-                  h("button", { className: "lv-btn", onClick: () => setArtistPhotoModal(artist.name) }, h(Icon, { name: "image", size: 14 }), "Artist Photo"),
-                h("button", { className: "lv-btn", onClick: () => setMergeModalState({ prefillSource: artist.name }) }, h(Icon, { name: "merge", size: 14 }), "Merge Into…")
+                h(OverflowMenu, {
+                  align: "left",
+                  triggerTitle: "Artist options",
+                  items: [
+                    { key: "queue", label: "Add to Queue", icon: "queue", onClick: () => handleQueueTracks(artistTracks) },
+                    { key: "edit", label: "Edit All Tracks", icon: "edit", onClick: () => setEditingTracks({ mode: "batch", tracks: artistTracks }) },
+                    { key: "ai", label: "AI Clean Tracks", icon: "sparkles", onClick: () => setAiModalState({ tracks: artistTracks, mode: "selected" }) },
+                    artist.name !== "Unknown Artist" && { key: "photo", label: "Change Artist Photo", icon: "image", onClick: () => setArtistPhotoModal(artist.name) },
+                    { key: "merge", label: "Merge Into…", icon: "merge", onClick: () => setMergeModalState({ prefillSource: artist.name }) },
+                    { type: "sep" },
+                    { key: "trash", label: "Move All to Trash", icon: "trash", danger: true, onClick: () => handleDeleteTracks(artistTracks) },
+                  ],
+                })
               )
             )
           ),
@@ -5965,7 +7515,7 @@
                 artistAlbums.map((alb) =>
                   h(
                     "div",
-                    { key: alb.id, className: "lv-media-card", onClick: () => { setSelectedArtistId(null); setTab("albums"); setSelectedAlbumId(alb.id); } },
+                    { key: alb.id, className: "lv-media-card", onClick: () => navigateVault({ tab: "albums", selectedAlbumId: alb.id }) },
                     h(CoverArt, {
                       artworkUrl: alb.artwork_url,
                       onPlay: () => {
@@ -6005,37 +7555,11 @@
           ),
         h(
           "div",
-          { className: "lv-toolbar" },
-          h(
-            "div",
-            { style: { display: "flex", alignItems: "center", gap: 10 } },
-            h("span", { style: { fontSize: 12.5, color: "var(--lv-subtext)" } }, plural(filteredArtists.length, "artist")),
-            h("button", { className: "lv-btn lv-btn-sm", onClick: () => setMergeModalState({}) }, h(Icon, { name: "merge", size: 13 }), "Merge & Aliases")
-          ),
-          h(GlassSelect, {
-            pill: true,
-            value: artistSort,
-            sortDir: artistSortDir,
-            onToggleDir: () => setArtistSortDir((d) => (d === "asc" ? "desc" : "asc")),
-            onChange: (v) => {
-              setArtistSort(v);
-              setArtistSortDir(v === "name" ? "asc" : "desc");
-            },
-            options: [
-              { value: "tracks", label: "Most Tracks" },
-              { value: "name", label: "Name" },
-              { value: "albums", label: "Most Albums" },
-              { value: "recent", label: "Recently Added" },
-            ],
-          })
-        ),
-        h(
-          "div",
           { className: "lv-card-grid" },
           filteredArtists.map((art) =>
             h(
               "div",
-              { key: art.id, className: "lv-media-card", style: { textAlign: "center" }, onClick: () => setSelectedArtistId(art.id) },
+              { key: art.id, className: "lv-media-card", style: { textAlign: "center" }, onClick: () => navigateVault({ tab: "artists", selectedArtistId: art.id }) },
               h(CoverArt, {
                 artworkUrl: art.portrait_url || art.artwork_url,
                 fallbackArtworkUrl: art.artwork_url,
@@ -6060,78 +7584,11 @@
     }
 
     function renderTracksTab() {
-      const stats = library.stats || {};
       const selectedObjects = selectedTrackIds.map((id) => tracksById.get(id)).filter(Boolean);
 
       return h(
         "div",
         null,
-        h(
-          "div",
-          { className: "lv-toolbar" },
-          h(
-            "div",
-            { className: "lv-filter-pills" },
-            [
-              { id: "all", label: `All (${stats.track_count || 0})` },
-              { id: "needs_meta", label: `Needs Tags (${stats.needs_metadata || 0})` },
-              ...(stats.duplicate_count > 0 ? [{ id: "duplicates", label: `Duplicates (${stats.duplicate_count})` }] : []),
-              ...(stats.incompatible_count > 0 ? [{ id: "incompatible", label: `Non-Spotify (${stats.incompatible_count})` }] : []),
-              ...(stats.lossless_count > 0 ? [{ id: "lossless", label: `Lossless (${stats.lossless_count})` }] : []),
-            ].map((f) =>
-              h("button", { key: f.id, className: `lv-pill ${trackFilter === f.id ? "active" : ""}`, onClick: () => setTrackFilter(f.id) }, f.label)
-            ),
-            trackFilter.startsWith("folder:") &&
-              h("button", { className: "lv-pill active", onClick: () => setTrackFilter("all") }, `${trackFilter.slice(7).split("/").pop()} ✕`)
-          ),
-          h(
-            "div",
-            { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
-            trackFilter === "duplicates" &&
-              (stats.redundant_duplicate_count || 0) > 0 &&
-              h(
-                "button",
-                { className: "lv-btn lv-btn-sm lv-btn-danger", onClick: handleTrashRedundantDuplicates },
-                h(Icon, { name: "trash", size: 13 }),
-                `Trash ${stats.redundant_duplicate_count} Redundant`
-              ),
-            h(
-              "button",
-              {
-                className: `lv-btn lv-btn-sm ${selectMode ? "lv-btn-soft" : "lv-btn-ghost"}`,
-                onClick: () => {
-                  if (selectMode) {
-                    setSelectMode(false);
-                    setSelectedTrackIds([]);
-                  } else {
-                    setSelectMode(true);
-                  }
-                },
-              },
-              h(Icon, { name: "checklist", size: 13 }),
-              selectMode ? "Done" : "Select"
-            ),
-            h(GlassSelect, {
-              pill: true,
-              value: sortBy,
-              sortDir,
-              onToggleDir: () => setSortDir((d) => (d === "asc" ? "desc" : "asc")),
-              onChange: (v) => {
-                setSortBy(v);
-                setSortDir(v === "recent" || v === "bitrate" || v === "duration" ? "desc" : "asc");
-              },
-              options: [
-                { value: "recent", label: "Recently Added" },
-                { value: "title", label: "Title" },
-                { value: "artist", label: "Artist" },
-                { value: "album", label: "Album" },
-                { value: "bitrate", label: "Quality" },
-                { value: "duration", label: "Duration" },
-              ],
-            })
-          )
-        ),
-
         selectedObjects.length > 0 &&
           h(
             "div",
@@ -6152,10 +7609,17 @@
                 h(Icon, { name: "playlistAdd", size: 13 }),
                 "Playlist / Actions…"
               ),
+              selectedObjects.some((tr) => !resolvedByTrackId.get(tr.id)?.isImported) &&
+                h(
+                  "button",
+                  { className: "lv-btn lv-btn-sm", onClick: () => handleUploadToSpotify(selectedObjects) },
+                  h(Icon, { name: "cloudUpload", size: 13 }),
+                  "Upload to Spotify"
+                ),
               h("button", { className: "lv-btn lv-btn-sm", onClick: () => setEditingTracks({ mode: "batch", tracks: selectedObjects }) }, h(Icon, { name: "edit", size: 13 }), "Edit Tags"),
               h("button", { className: "lv-btn lv-btn-sm lv-btn-primary", onClick: () => setAiModalState({ tracks: selectedObjects, mode: "selected" }) }, h(Icon, { name: "sparkles", size: 13 }), "AI Clean"),
               h("button", { className: "lv-btn lv-btn-sm lv-btn-danger", onClick: () => handleDeleteTracks(selectedObjects) }, h(Icon, { name: "trash", size: 13 }), "Trash"),
-              h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost", onClick: () => { setSelectedTrackIds([]); setSelectMode(false); } }, "Clear")
+              h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost", onClick: () => { setSelectedTrackIds([]); setSelectMode(false); } }, "Done")
             )
           ),
 
@@ -6176,7 +7640,6 @@
           h("div", { className: "lv-stat-card" }, h("div", { className: "lv-stat-val" }, stats.artist_count || 0), h("div", { className: "lv-stat-label" }, "Artists")),
           h("div", { className: "lv-stat-card" }, h("div", { className: "lv-stat-val" }, formatSize(stats.total_size)), h("div", { className: "lv-stat-label" }, "Total Size"))
         ),
-        h("h3", { className: "lv-section-title" }, "Folders"),
         (library.folders || []).length === 0
           ? h("div", { className: "lv-empty" }, "No local folders indexed yet.")
           : h(
@@ -6189,7 +7652,7 @@
                     key: f.path,
                     className: "lv-track-row",
                     style: { gridTemplateColumns: "28px 1fr auto", cursor: "pointer" },
-                    onClick: () => { setTrackFilter(`folder:${f.path}`); setTab("tracks"); },
+                    onClick: () => navigateVault({ tab: "tracks", trackFilter: `folder:${f.path}` }),
                   },
                   h(Icon, { name: "folder", size: 17 }),
                   h(
@@ -6207,11 +7670,30 @@
 
     const stats = library.stats || {};
     const activeDownloads = jobs.filter((j) => ["queued", "downloading", "processing", "tagging"].includes(j.status)).length;
+    const isDetailView =
+      (tab === "albums" && Boolean(selectedAlbumId)) ||
+      (tab === "artists" && Boolean(selectedArtistId));
+    const showActionBar = tab !== "download" && !isDetailView;
+
+    const filterLabelMap = {
+      imported: `Imported (${importedCounts.imported})`,
+      not_imported: `Not Imported (${importedCounts.notImported})`,
+      needs_meta: `Needs Tags (${stats.needs_metadata || 0})`,
+      duplicates: `Duplicates (${stats.duplicate_count || 0})`,
+      incompatible: `Non-Spotify (${stats.incompatible_count || 0})`,
+      lossless: `Lossless (${stats.lossless_count || 0})`,
+    };
+    const activeFilterLabel = trackFilter.startsWith("folder:")
+      ? trackFilter.slice(7).split("/").pop()
+      : filterLabelMap[trackFilter] || "";
+
+    const tracksPlaying = isCollectionPlaying(filteredTracks, "tracks-view") && nowPlaying.isPlaying;
+    const effectiveAlbumView = albumView === "singles" || (!filteredAlbums.length && filteredSingles.length > 0) ? "singles" : "albums";
 
     return h(
       "div",
       { className: "lv-root" },
-      // Minimal Apple Music + Spotify Header
+      // Clean Spotify + Apple Music Liquid Glass Header (Title + 2 calm floating controls)
       h(
         "div",
         { className: "lv-header" },
@@ -6222,9 +7704,9 @@
           h(
             "p",
             { className: "lv-subtitle" },
-            h("span", { className: `lv-dot ${online ? "online" : ""}` }),
+            !online && h("span", { className: "lv-dot" }),
             online
-              ? `${plural(stats.track_count || 0, "track")} · ${plural(stats.album_count || 0, "album")} · ${plural(stats.artist_count || 0, "artist")} · ${spotifyUniqueCount} in Spotify`
+              ? `${plural(stats.track_count || 0, "track")} · ${plural(stats.album_count || 0, "album")} · ${plural(stats.artist_count || 0, "artist")}`
               : "Companion offline"
           )
         ),
@@ -6233,13 +7715,80 @@
           { className: "lv-header-actions" },
           h(
             "button",
-            { className: "lv-btn lv-btn-soft", disabled: !online, onClick: () => setAiModalState({ mode: "needs_meta" }) },
-            h(Icon, { name: "sparkles", size: 14 }),
-            "AI Clean Tags"
+            {
+              type: "button",
+              className: `lv-glass-pill ${tab === "download" ? "active" : ""}`,
+              disabled: !online,
+              onClick: () => {
+                navigateVault({ tab: tab === "download" ? "tracks" : "download" });
+              },
+            },
+            h(Icon, { name: activeDownloads > 0 ? "download" : "plus", size: 14 }),
+            activeDownloads > 0 ? `Adding (${activeDownloads})` : "Add"
           ),
-          h("button", { className: "lv-btn lv-btn-ghost", disabled: !online, onClick: () => setMergeModalState({}) }, h(Icon, { name: "merge", size: 14 }), "Aliases"),
-          h("button", { className: "lv-btn lv-btn-ghost", disabled: !online || scanning, onClick: handleManualScan }, h(Icon, { name: "refresh", size: 14 }), scanning ? "Scanning…" : "Rescan"),
-          h("button", { className: "lv-btn lv-btn-ghost", disabled: !online, onClick: () => setShowSettings(true) }, h(Icon, { name: "settings", size: 14 }), "Settings")
+          h(OverflowMenu, {
+            disabled: !online,
+            triggerTitle: "Library options",
+            items: [
+              {
+                key: "ai",
+                label: "AI Clean Tags",
+                icon: "sparkles",
+                badge: stats.needs_metadata > 0 ? stats.needs_metadata : null,
+                onClick: () => setAiModalState({ mode: stats.needs_metadata > 0 ? "needs_meta" : "all" }),
+              },
+              {
+                key: "upload-spotify",
+                label: "Upload to Spotify…",
+                icon: "cloudUpload",
+                onClick: () => handleUploadToSpotify([]),
+              },
+              tab === "tracks" && {
+                key: "select",
+                label: selectMode ? "Exit Selection" : "Select Tracks",
+                icon: "checklist",
+                active: selectMode,
+                onClick: () => {
+                  if (selectMode) {
+                    setSelectMode(false);
+                    setSelectedTrackIds([]);
+                  } else {
+                    setSelectMode(true);
+                  }
+                },
+              },
+              {
+                key: "folders",
+                label: "Browse Folders",
+                icon: "folder",
+                active: tab === "folders",
+                onClick: () => {
+                  navigateVault({ tab: "folders" });
+                },
+              },
+              {
+                key: "aliases",
+                label: "Merge Artists & Aliases",
+                icon: "merge",
+                badge: (library.artist_merge_suggestions || []).length > 0 ? library.artist_merge_suggestions.length : null,
+                onClick: () => setMergeModalState({}),
+              },
+              {
+                key: "rescan",
+                label: scanning ? "Scanning…" : "Rescan Library",
+                icon: "refresh",
+                disabled: scanning,
+                onClick: handleManualScan,
+              },
+              { type: "sep" },
+              {
+                key: "settings",
+                label: "Settings",
+                icon: "settings",
+                onClick: () => setShowSettings(true),
+              },
+            ],
+          })
         )
       ),
 
@@ -6256,55 +7805,309 @@
           h("button", { className: "lv-btn lv-btn-primary lv-btn-sm", onClick: checkConnection }, "Retry")
         ),
 
-      // Segmented Navigation + Search
-      h(
-        "div",
-        { className: "lv-nav-row" },
+      // Single Unified Spotify Action & View Row
+      showActionBar &&
         h(
           "div",
-          { className: "lv-tabs" },
-          [
-            { id: "download", label: "Download", count: activeDownloads || null },
-            { id: "tracks", label: "Tracks", count: stats.track_count || 0 },
-            { id: "albums", label: "Albums", count: stats.album_count || 0 },
-            { id: "artists", label: "Artists", count: stats.artist_count || 0 },
-            { id: "folders", label: "Folders", count: (library.folders || []).length },
-          ].map((item) =>
-            h(
-              "button",
-              {
-                key: item.id,
-                className: `lv-tab ${tab === item.id ? "active" : ""}`,
-                onClick: () => {
-                  setTab(item.id);
-                  setSelectedAlbumId(null);
-                  setSelectedArtistId(null);
-                },
-              },
-              item.label,
-              item.count !== null && h("span", { className: "lv-tab-count" }, item.count)
-            )
-          )
-        ),
-        tab !== "download" &&
+          { className: "lv-action-bar" },
           h(
             "div",
-            { className: "lv-nav-right" },
+            { className: "lv-action-left" },
+            tab === "tracks" &&
+              filteredTracks.length > 0 &&
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "lv-bar-play-btn",
+                  title: tracksPlaying ? "Pause" : "Play Local Tracks",
+                  onClick: () => handlePlayCollection(filteredTracks, { collectionKey: "tracks-view" }),
+                },
+                h(Icon, { name: tracksPlaying ? "pause" : "play", size: 17 })
+              ),
             h(
               "div",
-              { className: "lv-search-wrap" },
-              h("span", { className: "lv-search-icon" }, h(Icon, { name: "search", size: 14 })),
-              h("input", {
-                className: "lv-input",
-                placeholder: "Search library…",
-                value: search,
-                onChange: (e) => setSearch(e.target.value),
-              }),
-              search &&
-                h("button", { className: "lv-search-clear", onClick: () => setSearch("") }, h(Icon, { name: "close", size: 11 }))
+              { className: "lv-chip-nav" },
+              [
+                { id: "tracks", label: "Tracks" },
+                { id: "albums", label: "Albums" },
+                { id: "artists", label: "Artists" },
+              ].map((item) =>
+                h(
+                  "button",
+                  {
+                    key: item.id,
+                    type: "button",
+                    className: `lv-nav-chip ${tab === item.id ? "active" : ""}`,
+                    onClick: () => {
+                      navigateVault({ tab: item.id });
+                    },
+                  },
+                  item.label
+                )
+              ),
+              tab === "folders" &&
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "lv-nav-chip active",
+                    onClick: () => navigateVault({ tab: "tracks" }),
+                  },
+                  "Folders",
+                  h(Icon, { name: "close", size: 12 })
+                )
             )
+          ),
+
+          h(
+            "div",
+            { className: "lv-action-right" },
+            // Expandable Spotify-style Search
+            tab !== "folders" &&
+              (searchOpen || search
+                ? h(
+                    "div",
+                    { className: "lv-search-expand open" },
+                    h("span", { className: "lv-search-icon" }, h(Icon, { name: "search", size: 13 })),
+                    h("input", {
+                      ref: searchInputRef,
+                      className: "lv-input",
+                      placeholder: "Search…",
+                      value: search,
+                      onChange: (e) => setSearch(e.target.value),
+                      onBlur: () => {
+                        if (!search) setSearchOpen(false);
+                      },
+                      onKeyDown: (e) => {
+                        if (e.key === "Escape") {
+                          setSearch("");
+                          setSearchOpen(false);
+                        }
+                      },
+                    }),
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "lv-search-clear",
+                        onMouseDown: (e) => e.preventDefault(),
+                        onClick: () => {
+                          setSearch("");
+                          setSearchOpen(false);
+                        },
+                      },
+                      h(Icon, { name: "close", size: 11 })
+                    )
+                  )
+                : h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "lv-btn lv-btn-icon",
+                      title: "Search library",
+                      onClick: () => {
+                        setSearchOpen(true);
+                        setTimeout(() => searchInputRef.current?.focus(), 0);
+                      },
+                    },
+                    h(Icon, { name: "search", size: 15 })
+                  )),
+
+            // Tracks contextual controls: compact Filter dropdown (or active dismissible pill) + ghost Sort
+            tab === "tracks" &&
+              trackFilter !== "all" &&
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "lv-filter-active-chip",
+                  title: "Clear filter",
+                  onClick: () => navigateVault({ tab: "tracks", trackFilter: "all" }, { replace: true }),
+                },
+                activeFilterLabel,
+                h(Icon, { name: "close", size: 11 })
+              ),
+
+            tab === "tracks" &&
+              trackFilter === "duplicates" &&
+              (stats.redundant_duplicate_count || 0) > 0 &&
+              h(
+                "button",
+                { className: "lv-btn lv-btn-sm lv-btn-danger", onClick: handleTrashRedundantDuplicates },
+                h(Icon, { name: "trash", size: 13 }),
+                `Trash ${stats.redundant_duplicate_count}`
+              ),
+
+            tab === "tracks" &&
+              h(OverflowMenu, {
+                triggerClassName: "lv-select-btn ghost",
+                triggerTitle: "Filter tracks",
+                triggerContent: h(
+                  React.Fragment,
+                  null,
+                  h(Icon, { name: "filter", size: 13 }),
+                  h("span", null, "Filter")
+                ),
+                items: [
+                  { key: "all", label: "All Tracks", active: trackFilter === "all", onClick: () => navigateVault({ tab: "tracks", trackFilter: "all" }, { replace: true }) },
+                  {
+                    key: "imported",
+                    label: "Imported to Spotify",
+                    icon: "cloudCheck",
+                    badge: importedCounts.imported || null,
+                    active: trackFilter === "imported",
+                    onClick: () => toggleTrackFilter("imported"),
+                  },
+                  {
+                    key: "not_imported",
+                    label: "Not Imported",
+                    icon: "cloudUpload",
+                    badge: importedCounts.notImported || null,
+                    active: trackFilter === "not_imported",
+                    onClick: () => toggleTrackFilter("not_imported"),
+                  },
+                  { type: "sep" },
+                  {
+                    key: "needs_meta",
+                    label: "Needs Tags",
+                    badge: stats.needs_metadata || null,
+                    active: trackFilter === "needs_meta",
+                    onClick: () => toggleTrackFilter("needs_meta"),
+                  },
+                  stats.duplicate_count > 0 && {
+                    key: "duplicates",
+                    label: "Duplicates",
+                    badge: stats.duplicate_count,
+                    active: trackFilter === "duplicates",
+                    onClick: () => toggleTrackFilter("duplicates"),
+                  },
+                  stats.incompatible_count > 0 && {
+                    key: "incompatible",
+                    label: "Non-Spotify",
+                    badge: stats.incompatible_count,
+                    active: trackFilter === "incompatible",
+                    onClick: () => toggleTrackFilter("incompatible"),
+                  },
+                  stats.lossless_count > 0 && {
+                    key: "lossless",
+                    label: "Lossless",
+                    badge: stats.lossless_count,
+                    active: trackFilter === "lossless",
+                    onClick: () => toggleTrackFilter("lossless"),
+                  },
+                  (library.folders || []).length > 0 && { type: "sep" },
+                  (library.folders || []).length > 0 && {
+                    key: "folders",
+                    label: "By Folder…",
+                    icon: "folder",
+                    onClick: () => navigateVault({ tab: "folders" }),
+                  },
+                ],
+              }),
+
+            tab === "tracks" &&
+              selectMode &&
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "lv-btn lv-btn-sm lv-btn-soft",
+                  onClick: () => {
+                    setSelectMode(false);
+                    setSelectedTrackIds([]);
+                  },
+                },
+                "Done"
+              ),
+
+            tab === "tracks" &&
+              h(GlassSelect, {
+                ghost: true,
+                value: sortBy,
+                sortDir,
+                onToggleDir: () => handleColumnSort(sortBy),
+                onChange: (v) => handleColumnSort(v),
+                options: [
+                  { value: "recent", label: "Recently Added" },
+                  { value: "spotify", label: "Spotify Imported" },
+                  { value: "title", label: "Title" },
+                  { value: "artist", label: "Artist" },
+                  { value: "album", label: "Album" },
+                  { value: "bitrate", label: "Quality" },
+                  { value: "duration", label: "Duration" },
+                ],
+              }),
+
+            // Albums right controls: Singles switch (only when singles exist) + ghost Sort
+            tab === "albums" &&
+              filteredSingles.length > 0 &&
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: `lv-btn lv-btn-sm ${effectiveAlbumView === "singles" ? "lv-btn-soft" : "lv-btn-ghost"}`,
+                  onClick: () => navigateVault({ tab: "albums", albumView: effectiveAlbumView === "singles" ? "albums" : "singles" }),
+                },
+                effectiveAlbumView === "singles" ? "Showing Singles" : `Singles (${filteredSingles.length})`
+              ),
+
+            tab === "albums" &&
+              effectiveAlbumView === "albums" &&
+              h(GlassSelect, {
+                ghost: true,
+                value: albumSort,
+                sortDir: albumSortDir,
+                onToggleDir: () => {
+                  const defDir = albumSort === "recent" || albumSort === "tracks" || albumSort === "year" ? "desc" : "asc";
+                  if (albumSort !== "name" && albumSortDir !== defDir) {
+                    setAlbumSort("name");
+                    setAlbumSortDir("asc");
+                  } else {
+                    setAlbumSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                  }
+                },
+                onChange: (v) => {
+                  setAlbumSort(v);
+                  setAlbumSortDir(v === "recent" || v === "tracks" || v === "year" ? "desc" : "asc");
+                },
+                options: [
+                  { value: "name", label: "Album Name" },
+                  { value: "artist", label: "Artist" },
+                  { value: "year", label: "Year" },
+                  { value: "recent", label: "Recently Added" },
+                  { value: "tracks", label: "Track Count" },
+                ],
+              }),
+
+            // Artists right control: ghost Sort only
+            tab === "artists" &&
+              h(GlassSelect, {
+                ghost: true,
+                value: artistSort,
+                sortDir: artistSortDir,
+                onToggleDir: () => {
+                  const defDir = artistSort === "name" ? "asc" : "desc";
+                  if (artistSort !== "tracks" && artistSortDir !== defDir) {
+                    setArtistSort("tracks");
+                    setArtistSortDir("desc");
+                  } else {
+                    setArtistSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                  }
+                },
+                onChange: (v) => {
+                  setArtistSort(v);
+                  setArtistSortDir(v === "name" ? "asc" : "desc");
+                },
+                options: [
+                  { value: "tracks", label: "Most Tracks" },
+                  { value: "name", label: "Name" },
+                  { value: "albums", label: "Most Albums" },
+                  { value: "recent", label: "Recently Added" },
+                ],
+              })
           )
-      ),
+        ),
 
       tab === "download" && renderDownloadTab(),
       tab === "albums" && renderAlbumsTab(),
@@ -6356,6 +8159,7 @@
         onClose: () => setContextMenu(null),
         onPlay: handlePlayTrack,
         onQueue: handleQueueTracks,
+        onUploadSpotify: handleUploadToSpotify,
         onGoArtist: navigateToArtist,
         onGoAlbum: navigateToAlbum,
         onMarkSingle: handleMarkAsSingle,

@@ -8,20 +8,27 @@
   --lv-text: var(--spice-text, #ffffff);
   --lv-subtext: var(--spice-subtext, rgba(255, 255, 255, 0.62));
   --lv-accent: var(--am-accent, var(--spice-button, #fa2d48));
-  --lv-accent-soft: rgba(var(--spice-rgb-button, 250, 45, 72), 0.15);
-  --lv-surface: rgba(var(--spice-rgb-text, 255, 255, 255), 0.05);
-  --lv-surface-hover: rgba(var(--spice-rgb-text, 255, 255, 255), 0.095);
+  --lv-accent-hover: var(--am-accent-hover, var(--spice-button-active, #ff4f68));
+  --lv-on-accent: var(--am-on-accent, var(--spice-on-accent, #ffffff));
+  --lv-accent-soft: var(--am-active-tint, rgba(var(--spice-rgb-button, 250, 45, 72), 0.16));
+  --lv-surface: var(--am-raised, rgba(var(--spice-rgb-text, 255, 255, 255), 0.05));
+  --lv-surface-hover: var(--am-hover, rgba(var(--spice-rgb-text, 255, 255, 255), 0.095));
   --lv-surface-active: rgba(var(--spice-rgb-text, 255, 255, 255), 0.13);
-  --lv-hairline: rgba(var(--spice-rgb-text, 255, 255, 255), 0.09);
-  --lv-glass-sheet: var(--am-glass-sheet, rgba(36, 37, 42, 0.86));
-  --lv-glass-edge: var(--am-glass-edge-strong, rgba(var(--spice-rgb-text, 255, 255, 255), 0.14));
-  --lv-glass-rim: var(--am-rim, inset 0 0.75px 0 rgba(255, 255, 255, 0.2));
+  --lv-hairline: var(--am-separator, rgba(var(--spice-rgb-text, 255, 255, 255), 0.085));
+  --lv-glass-ctl: var(--am-glass-ctl, rgba(54, 55, 62, 0.52));
+  --lv-glass-ctl-hover: var(--am-glass-ctl-hover, rgba(74, 75, 84, 0.72));
+  --lv-glass-sheet: var(--am-glass-sheet, rgba(40, 41, 46, 0.78));
+  --lv-glass-edge: var(--am-glass-edge, rgba(var(--spice-rgb-text, 255, 255, 255), 0.13));
+  --lv-glass-edge-strong: var(--am-glass-edge-strong, rgba(var(--spice-rgb-text, 255, 255, 255), 0.2));
+  --lv-glass-rim: var(--am-rim, inset 0 0.75px 0 rgba(255, 255, 255, 0.22));
+  --lv-glass-shadow-ctl: var(--am-shadow-ctl, 0 6px 20px rgba(0, 0, 0, 0.22));
   --lv-glass-shadow: var(--am-shadow-sheet, 0 20px 52px rgba(0, 0, 0, 0.44));
+  --lv-blur-ctl: var(--am-blur, blur(24px) saturate(190%));
   --lv-blur-sheet: var(--am-blur-sheet, blur(32px) saturate(190%));
   --lv-success: #30d158;
   --lv-warn: #ff9f0a;
   --lv-danger: #ff453a;
-  --lv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --lv-ease: var(--am-ease, cubic-bezier(0.22, 1, 0.36, 1));
   --lv-font: var(--am-font, -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif);
 }
 
@@ -30,7 +37,7 @@
   min-height: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 20px 32px 140px;
+  padding: 24px 32px 140px;
   color: var(--lv-text);
   font-family: var(--lv-font);
   box-sizing: border-box;
@@ -52,22 +59,20 @@
   background-image: var(--am-sheen, none);
   backdrop-filter: var(--lv-blur-sheet);
   -webkit-backdrop-filter: var(--lv-blur-sheet);
-  border: 1px solid var(--lv-glass-edge);
+  border: 1px solid var(--lv-glass-edge-strong);
   box-shadow: var(--lv-glass-rim), var(--lv-glass-shadow);
-  border-radius: 16px;
+  border-radius: var(--am-radius-l, 18px);
   color: var(--lv-text);
 }
 
-/* Header */
+/* Minimal Spotify + Apple Music Header (borderless, calm breathing room) */
 .lv-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 20px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--lv-hairline);
+  margin-bottom: 18px;
 }
 
 .lv-title {
@@ -80,13 +85,13 @@
 }
 
 .lv-subtitle {
-  margin: 6px 0 0;
+  margin: 5px 0 0;
   font-size: 13px;
   color: var(--lv-subtext);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
 }
 
 .lv-dot {
@@ -104,8 +109,352 @@
 .lv-header-actions {
   display: flex;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Liquid Glass Floating Controls (Header Add pill + Overflow circle) */
+.lv-glass-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: 1px solid var(--lv-glass-edge);
+  background-color: var(--lv-glass-ctl);
+  background-image: var(--am-sheen, none);
+  backdrop-filter: var(--lv-blur-ctl);
+  -webkit-backdrop-filter: var(--lv-blur-ctl);
+  box-shadow: var(--lv-glass-rim), var(--lv-glass-shadow-ctl);
+  color: var(--lv-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.16s var(--lv-ease), transform 0.14s var(--lv-ease), border-color 0.16s, color 0.16s;
+}
+
+.lv-glass-pill:hover:not(:disabled) {
+  background-color: var(--lv-glass-ctl-hover);
+  transform: translateY(-0.5px);
+}
+
+.lv-glass-pill:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.lv-glass-pill.active {
+  background-color: var(--lv-accent);
+  background-image: none;
+  border-color: transparent;
+  box-shadow: 0 6px 18px rgba(var(--spice-rgb-button, 250, 45, 72), 0.3);
+  color: var(--lv-on-accent);
+}
+
+.lv-glass-pill:disabled,
+.lv-glass-icon-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.lv-glass-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--lv-glass-edge);
+  background-color: var(--lv-glass-ctl);
+  background-image: var(--am-sheen, none);
+  backdrop-filter: var(--lv-blur-ctl);
+  -webkit-backdrop-filter: var(--lv-blur-ctl);
+  box-shadow: var(--lv-glass-rim), var(--lv-glass-shadow-ctl);
+  color: var(--lv-text);
+  cursor: pointer;
+  transition: background-color 0.16s var(--lv-ease), transform 0.14s var(--lv-ease);
+}
+
+.lv-glass-icon-btn:hover:not(:disabled) {
+  background-color: var(--lv-glass-ctl-hover);
+  transform: scale(1.04);
+}
+
+.lv-glass-icon-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Unified Spotify Action & View Row */
+.lv-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.lv-action-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lv-action-right {
+  display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.lv-bar-play-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--lv-accent);
+  color: var(--lv-on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--lv-accent) 34%, transparent);
+  transition: transform 0.15s var(--lv-ease), background-color 0.15s;
+}
+
+.lv-bar-play-btn:hover {
+  background: var(--lv-accent-hover);
+  transform: scale(1.05);
+}
+
+.lv-bar-play-btn:active {
+  transform: scale(0.96);
+}
+
+/* Spotify Encore-matched Filter Chips (identical language to Your Library / Home chips) */
+.lv-chip-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.lv-nav-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--lv-glass-edge);
+  background-color: var(--lv-glass-ctl);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  backdrop-filter: blur(16px) saturate(180%);
+  color: var(--lv-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s var(--lv-ease), border-color 0.16s, color 0.16s, transform 0.12s;
+}
+
+.lv-nav-chip:hover {
+  background-color: var(--lv-glass-ctl-hover);
+}
+
+.lv-nav-chip.active {
+  background-color: var(--lv-accent);
+  border-color: transparent;
+  color: var(--lv-on-accent);
+}
+
+.lv-nav-chip:focus-visible,
+.lv-glass-pill:focus-visible,
+.lv-glass-icon-btn:focus-visible {
+  outline: 2px solid var(--lv-accent);
+  outline-offset: 2px;
+}
+
+/* Expandable Spotify-Style Search Control */
+.lv-search-expand {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.lv-search-expand.open {
+  width: 224px;
+}
+
+.lv-search-expand .lv-input {
+  height: 32px;
+  border-radius: 999px;
+  padding-left: 32px;
+  padding-right: 28px;
+  font-size: 12.5px;
+  background-color: var(--lv-surface);
+  border: 1px solid transparent;
+}
+
+.lv-search-expand .lv-input:focus {
+  background-color: var(--lv-surface-hover);
+  border-color: var(--lv-glass-edge-strong);
+}
+
+/* Quiet Ghost Sort / Filter Trigger (matches Spotify's "Recents" trigger) */
+.lv-select-btn.ghost {
+  width: auto;
+  height: 32px;
+  border-radius: 999px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  background: transparent;
+  border-color: transparent;
+  color: var(--lv-subtext);
+}
+
+.lv-select-btn.ghost:hover,
+.lv-select-btn.ghost.open {
+  background: var(--lv-surface);
+  border-color: transparent;
+  color: var(--lv-text);
+}
+
+.lv-filter-active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--lv-accent-soft);
+  color: var(--lv-accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s;
+}
+
+.lv-filter-active-chip:hover {
+  background: rgba(var(--spice-rgb-button, 250, 45, 72), 0.24);
+}
+
+.lv-menu-badge {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--lv-accent-soft);
+  color: var(--lv-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.lv-menu-sub {
+  font-size: 11px;
+  color: var(--lv-subtext);
+  font-weight: 400;
+  margin-top: 1px;
+  line-height: 1.3;
+}
+
+/* Compact Add / Download AI Status & Format Bar */
+.lv-add-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--lv-hairline);
+}
+
+.lv-ai-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 14px 0 10px;
+  font-size: 12px;
+  color: var(--lv-subtext);
+}
+
+.lv-ai-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lv-subtext);
+}
+
+.lv-ai-status-pill.ready {
+  color: var(--lv-accent);
+}
+
+.lv-art-strip-compact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 0 2px;
+  margin-bottom: 14px;
+}
+
+.lv-art-thumb-btn {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 2px solid transparent;
+  background: var(--lv-surface);
+  cursor: pointer;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: border-color 0.14s, transform 0.12s;
+}
+
+.lv-art-thumb-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--lv-hairline);
+}
+
+.lv-art-thumb-btn.selected {
+  border-color: var(--lv-accent);
+}
+
+.lv-art-thumb-btn img {
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  object-fit: cover;
+  display: block;
+}
+
+.lv-art-thumb-tag {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 3px;
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.68);
+  color: #ffffff;
+  font-size: 8.5px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Buttons */
@@ -811,7 +1160,7 @@
   max-height: 260px;
   overflow-y: auto;
   border-radius: 12px;
-  background: rgba(0, 0, 0, 0.14);
+  background: var(--lv-surface);
   margin-bottom: 16px;
 }
 
@@ -1164,7 +1513,7 @@
 
 .lv-track-row {
   display: grid;
-  grid-template-columns: 36px minmax(220px, 2.8fr) minmax(130px, 1.5fr) 124px 54px 44px;
+  grid-template-columns: 36px minmax(200px, 2.5fr) minmax(120px, 1.35fr) 106px 106px 52px 40px;
   gap: 12px;
   align-items: center;
   min-height: 54px;
@@ -1419,6 +1768,82 @@
 .lv-fmt-dot.lossless {
   background: #64d2ff;
   opacity: 0.9;
+}
+
+/* Spotify Cloud Imported Library Column */
+.lv-col-spotify {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.lv-imported-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--lv-accent-soft);
+  color: var(--lv-accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lv-imported-pill.uploading {
+  background: var(--lv-surface-hover);
+  color: var(--lv-text);
+}
+
+.lv-imported-pill.error {
+  background: rgba(255, 69, 58, 0.14);
+  color: var(--lv-danger);
+}
+
+.lv-upload-row-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--lv-glass-edge);
+  background: var(--lv-glass-ctl);
+  color: var(--lv-text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  transition: opacity 0.14s ease, background 0.14s ease, transform 0.12s ease;
+}
+
+.lv-track-row:hover .lv-upload-row-btn,
+.lv-track-row.selected .lv-upload-row-btn,
+.lv-track-row.menu-open .lv-upload-row-btn,
+.lv-upload-row-btn:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.lv-upload-row-btn:hover {
+  background: var(--lv-glass-ctl-hover);
+  transform: translateY(-0.5px);
+}
+
+.lv-upload-row-idle {
+  font-size: 11.5px;
+  color: var(--lv-subtext);
+  opacity: 0.45;
+  transition: opacity 0.12s ease;
+}
+
+.lv-track-row:hover .lv-upload-row-idle,
+.lv-track-row.selected .lv-upload-row-idle,
+.lv-track-row.menu-open .lv-upload-row-idle {
+  display: none;
 }
 
 .lv-truncate {
@@ -1765,7 +2190,7 @@
   margin-top: 8px;
   padding: 10px;
   border-radius: 10px;
-  background: rgba(0, 0, 0, 0.14);
+  background: var(--lv-surface);
 }
 
 /* Artist Merge Chips */
@@ -1828,9 +2253,9 @@
   font-size: 14px;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1040px) {
   .lv-track-row {
-    grid-template-columns: 32px minmax(160px, 2fr) 104px 48px 40px;
+    grid-template-columns: 32px minmax(160px, 2fr) 98px 98px 48px 36px;
   }
   .lv-col-album {
     display: none;

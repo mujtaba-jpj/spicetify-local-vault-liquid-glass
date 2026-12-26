@@ -18,12 +18,16 @@ from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import quote
 
-from config import AUDIO_EXTENSIONS, DB_FILE, SPOTIFY_NATIVE_EXTENSIONS, load_config, save_config
+from config import ART_CACHE_DIR, AUDIO_EXTENSIONS, CONFIG_DIR, CONFIG_FILE, DB_FILE, SPOTIFY_NATIVE_EXTENSIONS, load_config, save_config
 from media_engine import (
+    STAGING_DIR,
+    compact_jpeg_image,
     convert_audio_file,
     delete_staging_batch,
     extract_embedded_artwork,
+    extract_full_artwork_temp,
     get_artist_portrait_path,
+    get_artwork_cache_path,
     get_custom_artwork_path,
     import_staged_file,
     load_staged_item,
@@ -32,6 +36,7 @@ from media_engine import (
     write_track_metadata,
 )
 from metadata_ai import (
+    METADATA_CACHE_FILE,
     detect_artist_merge_suggestions,
     detect_duplicates,
     extract_primary_artist,
@@ -98,8 +103,10 @@ class LibraryIndex:
         conn = sqlite3.connect(str(self._db_path), timeout=15)
         conn.row_factory = sqlite3.Row
         try:
+            conn.execute("PRAGMA busy_timeout=15000")
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA cache_size=-2000")
             yield conn
             conn.commit()
         except Exception:
@@ -306,28 +313,253 @@ class LibraryIndex:
             "removed": removed,
         }
 
-    def warm_artwork_cache(self, max_items: int = 80) -> None:
-        """Background pre-warm of embedded artwork cache so scrolling Tracks/Albums is instant."""
+    def warm_artwork_cache(
+        self,
+        max_items: int = 24,
+        watched_dirs: list[str] | None = None,
+        aliases: dict[str, str] | None = None,
+    ) -> int:
+        """Background pre-warm ONLY distinct canonical album covers & top singles missing from art-cache."""
         try:
-            with self._lock, self._connect() as conn:
-                rows = conn.execute(
-                    "SELECT id, path, mtime_ns FROM tracks WHERE has_artwork = 1 ORDER BY added_at DESC LIMIT ?",
-                    (max_items,),
-                ).fetchall()
-            targets = [dict(r) for r in rows]
-            if not targets:
-                return
+            cfg = load_config() if (watched_dirs is None or aliases is None) else None
+            w_dirs = watched_dirs if watched_dirs is not None else (cfg.get("watched_dirs") or [])
+            al_map = aliases if aliases is not None else (cfg.get("artist_aliases") or {})
+            snap = self.get_library_snapshot(w_dirs, aliases=al_map)
 
-            def _extract(t: dict[str, Any]) -> None:
+            # Collect unique canonical track IDs actually referenced by UI artwork_url (deduplicates album siblings!)
+            referenced_ids: list[str] = []
+            seen_ids: set[str] = set()
+            for alb in snap.get("albums") or []:
+                url = alb.get("artwork_url") or ""
+                if url.startswith("/api/artwork/"):
+                    ref_id = url[len("/api/artwork/"):].split("?", 1)[0]
+                    if ref_id and ref_id not in seen_ids:
+                        seen_ids.add(ref_id)
+                        referenced_ids.append(ref_id)
+            for t in snap.get("tracks") or []:
+                if len(referenced_ids) >= max_items + len(snap.get("albums") or []):
+                    break
+                url = t.get("artwork_url") or ""
+                if url.startswith("/api/artwork/"):
+                    ref_id = url[len("/api/artwork/"):].split("?", 1)[0]
+                    if ref_id and ref_id not in seen_ids:
+                        seen_ids.add(ref_id)
+                        referenced_ids.append(ref_id)
+
+            if not referenced_ids:
+                return 0
+
+            tracks_by_id = {t["id"]: t for t in (snap.get("tracks") or [])}
+            targets: list[dict[str, Any]] = []
+            for tid in referenced_ids:
+                tr = tracks_by_id.get(tid)
+                if not tr:
+                    continue
+                cache_p = get_artwork_cache_path(tr["id"], tr["mtime_ns"])
+                custom_p = get_custom_artwork_path(tr["path"])
+                if (cache_p.exists() and cache_p.stat().st_size > 0) or (custom_p.exists() and custom_p.stat().st_size > 0):
+                    continue
+                targets.append(tr)
+
+            if not targets:
+                return 0
+
+            def _extract(t: dict[str, Any]) -> int:
                 try:
-                    extract_embedded_artwork(t["path"], t["id"], t["mtime_ns"])
+                    return 1 if extract_embedded_artwork(t["path"], t["id"], t["mtime_ns"]) else 0
                 except Exception:
+                    return 0
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return sum(pool.map(_extract, targets))
+        except Exception:
+            return 0
+
+    def prune_art_cache(
+        self,
+        watched_dirs: list[str] | None = None,
+        aliases: dict[str, str] | None = None,
+        compact_oversized: bool = True,
+    ) -> dict[str, int]:
+        """Remove stale/orphaned/duplicate thumbnails in art-cache/ and optionally shrink legacy oversized JPEGs."""
+        if not ART_CACHE_DIR.exists():
+            return {"removed_files": 0, "compacted_files": 0, "reclaimed_bytes": 0, "kept_files": 0}
+
+        cfg = load_config() if (watched_dirs is None or aliases is None) else None
+        w_dirs = watched_dirs if watched_dirs is not None else (cfg.get("watched_dirs") or [])
+        al_map = aliases if aliases is not None else (cfg.get("artist_aliases") or {})
+        snap = self.get_library_snapshot(w_dirs, aliases=al_map)
+
+        keep_names: set[str] = set()
+        tracks_by_id = {t["id"]: t for t in (snap.get("tracks") or [])}
+
+        # 1. Keep ONLY track cache files actually referenced by the unified UI snapshot (1 per album + singles)
+        for t in snap.get("tracks") or []:
+            custom_p = get_custom_artwork_path(t["path"])
+            if custom_p.exists():
+                keep_names.add(custom_p.name)
+            url = t.get("artwork_url") or ""
+            if url.startswith("/api/artwork/"):
+                ref_id = url[len("/api/artwork/"):].split("?", 1)[0]
+                ref_tr = tracks_by_id.get(ref_id)
+                if ref_tr:
+                    keep_names.add(get_artwork_cache_path(ref_tr["id"], ref_tr["mtime_ns"]).name)
+
+        # 2. Keep active artist portrait files
+        for art in snap.get("artists") or []:
+            name = (art.get("name") or "").strip()
+            if name and name != "Unknown Artist":
+                keep_names.add(get_artist_portrait_path(name).name)
+
+        removed_files = 0
+        compacted_files = 0
+        reclaimed_bytes = 0
+        kept_files = 0
+
+        for child in list(ART_CACHE_DIR.iterdir()):
+            if not child.is_file():
+                continue
+            fname = child.name
+            if fname not in keep_names or ".tmp." in fname or fname.endswith(".tmp.jpg"):
+                try:
+                    sz = child.stat().st_size
+                    child.unlink(missing_ok=True)
+                    removed_files += 1
+                    reclaimed_bytes += sz
+                except OSError:
+                    pass
+                continue
+
+            kept_files += 1
+            if compact_oversized and not fname.startswith("custom-") and fname.endswith(".jpg"):
+                try:
+                    sz = child.stat().st_size
+                    threshold = 65_000 if fname.startswith("artist-") else 55_000
+                    if sz > threshold:
+                        saved = compact_jpeg_image(child)
+                        if saved > 0:
+                            compacted_files += 1
+                            reclaimed_bytes += saved
+                except OSError:
                     pass
 
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                list(pool.map(_extract, targets))
-        except Exception:
-            pass
+        if compacted_files > 0:
+            self._invalidate_cache()
+
+        return {
+            "removed_files": removed_files,
+            "compacted_files": compacted_files,
+            "reclaimed_bytes": reclaimed_bytes,
+            "kept_files": kept_files,
+        }
+
+    def optimize_db(self, force_vacuum: bool = False) -> dict[str, Any]:
+        """Checkpoint WAL, run SQLite query optimizer, and VACUUM when freelist fragmentation is high."""
+        def _db_total_bytes() -> int:
+            total = 0
+            for suffix in ("", "-wal", "-shm"):
+                p = Path(f"{self._db_path}{suffix}")
+                try:
+                    if p.exists():
+                        total += p.stat().st_size
+                except OSError:
+                    pass
+            return total
+
+        before_bytes = _db_total_bytes()
+        vacuumed = False
+        with self._lock:
+            self._db_path.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(str(self._db_path), timeout=15, isolation_level=None)
+            try:
+                conn.execute("PRAGMA busy_timeout=15000")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                conn.execute("PRAGMA optimize")
+                page_count = int((conn.execute("PRAGMA page_count").fetchone() or [0])[0])
+                freelist_before = int((conn.execute("PRAGMA freelist_count").fetchone() or [0])[0])
+                should_vacuum = force_vacuum or (
+                    freelist_before >= 8 or (page_count > 0 and (freelist_before / page_count) >= 0.15)
+                )
+                if should_vacuum:
+                    conn.execute("VACUUM")
+                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    vacuumed = True
+                page_count_after = int((conn.execute("PRAGMA page_count").fetchone() or [0])[0])
+                freelist_after = int((conn.execute("PRAGMA freelist_count").fetchone() or [0])[0])
+                page_size = int((conn.execute("PRAGMA page_size").fetchone() or [4096])[0])
+            finally:
+                conn.close()
+
+        after_bytes = _db_total_bytes()
+        return {
+            "before_bytes": before_bytes,
+            "after_bytes": after_bytes,
+            "reclaimed_bytes": max(0, before_bytes - after_bytes),
+            "vacuumed": vacuumed,
+            "page_count": page_count_after,
+            "freelist_count": freelist_after,
+            "page_size": page_size,
+        }
+
+    def get_storage_stats(
+        self,
+        watched_dirs: list[str] | None = None,
+        aliases: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Return exact disk footprint breakdown for Local Vault's database, caches, staging, and logs."""
+        def _dir_stats(root: Path) -> tuple[int, int]:
+            if not root.exists():
+                return 0, 0
+            total = 0
+            count = 0
+            for dirpath, _dirnames, filenames in os.walk(root):
+                for fname in filenames:
+                    try:
+                        total += os.stat(os.path.join(dirpath, fname)).st_size
+                        count += 1
+                    except OSError:
+                        continue
+            return total, count
+
+        db_bytes = 0
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(f"{self._db_path}{suffix}")
+            try:
+                if p.exists():
+                    db_bytes += p.stat().st_size
+            except OSError:
+                pass
+
+        with self._lock, self._connect() as conn:
+            row_count = int((conn.execute("SELECT COUNT(*) FROM tracks").fetchone() or [0])[0])
+            audio_bytes = int((conn.execute("SELECT COALESCE(SUM(size), 0) FROM tracks").fetchone() or [0])[0])
+            page_count = int((conn.execute("PRAGMA page_count").fetchone() or [0])[0])
+            freelist_count = int((conn.execute("PRAGMA freelist_count").fetchone() or [0])[0])
+
+        art_bytes, art_files = _dir_stats(ART_CACHE_DIR)
+        staging_bytes, staging_files = _dir_stats(STAGING_DIR)
+        logs_bytes, logs_files = _dir_stats(CONFIG_DIR / "logs")
+        backup_bytes, _ = _dir_stats(CONFIG_DIR / "backup")
+        meta_bytes = METADATA_CACHE_FILE.stat().st_size if METADATA_CACHE_FILE.exists() else 0
+        config_bytes = CONFIG_FILE.stat().st_size if CONFIG_FILE.exists() else 0
+
+        total_companion = db_bytes + art_bytes + staging_bytes + logs_bytes + meta_bytes + config_bytes + backup_bytes
+        return {
+            "total_companion_bytes": total_companion,
+            "audio_library_bytes": audio_bytes,
+            "track_count": row_count,
+            "database": {
+                "bytes": db_bytes,
+                "page_count": page_count,
+                "freelist_count": freelist_count,
+                "path": str(self._db_path),
+            },
+            "art_cache": {"bytes": art_bytes, "files": art_files},
+            "metadata_cache": {"bytes": meta_bytes},
+            "staging": {"bytes": staging_bytes, "files": staging_files},
+            "logs": {"bytes": logs_bytes, "files": logs_files},
+            "config_bytes": config_bytes + backup_bytes,
+        }
 
     def get_track(self, track_id: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
@@ -807,14 +1039,15 @@ class LibraryIndex:
                     matched.append(d)
         return matched
 
-    def get_album_canonical_artwork_file(
+    @contextmanager
+    def _album_canonical_artwork(
         self,
         album_name: str,
         exclude_track_id: str | None = None,
         artist_hint: str = "",
         prefer_majority: bool = True,
-    ) -> Path | None:
-        """Extract and return the canonical cover JPEG for an existing non-single album."""
+    ) -> Iterator[Path | None]:
+        """Yield a full-resolution canonical cover JPEG for an existing non-single album, cleaning temp files."""
         siblings = self._find_album_sibling_rows(album_name, artist_hint=artist_hint)
         candidates = [
             t
@@ -822,24 +1055,51 @@ class LibraryIndex:
             if t.get("has_artwork") and (not exclude_track_id or t["id"] != exclude_track_id)
         ]
         if not candidates:
-            return None
+            yield None
+            return
 
-        extracted: list[tuple[dict[str, Any], Path, str]] = []
-        for t in candidates:
+        # Fast path: when we don't need majority voting (or only 1 candidate), extract only the newest cover!
+        if not prefer_majority or len(candidates) == 1:
+            ordered = sorted(candidates, key=lambda item: int(item.get("mtime_ns") or 0), reverse=True)
+            chosen: Path | None = None
+            chosen_unlink = False
+            for t in ordered:
+                try:
+                    p, should_unlink = extract_full_artwork_temp(t["path"])
+                    if p and p.exists() and p.stat().st_size > 0:
+                        chosen = p
+                        chosen_unlink = should_unlink
+                        break
+                    if p and should_unlink:
+                        p.unlink(missing_ok=True)
+                except Exception:
+                    continue
             try:
-                p = extract_embedded_artwork(t["path"], t["id"], t["mtime_ns"])
-                if p and p.exists() and p.stat().st_size > 0:
-                    digest = hashlib.md5(p.read_bytes()).hexdigest()
-                    extracted.append((t, p, digest))
-            except Exception:
-                continue
-        if not extracted:
-            return None
+                yield chosen
+            finally:
+                if chosen and chosen_unlink:
+                    chosen.unlink(missing_ok=True)
+            return
 
-        if prefer_majority and len(extracted) > 1:
+        extracted: list[tuple[dict[str, Any], Path, bool, str]] = []
+        try:
+            for t in candidates:
+                try:
+                    p, should_unlink = extract_full_artwork_temp(t["path"])
+                    if p and p.exists() and p.stat().st_size > 0:
+                        digest = hashlib.md5(p.read_bytes()).hexdigest()
+                        extracted.append((t, p, should_unlink, digest))
+                    elif p and should_unlink:
+                        p.unlink(missing_ok=True)
+                except Exception:
+                    continue
+            if not extracted:
+                yield None
+                return
+
             counts: dict[str, int] = defaultdict(int)
             newest_for_hash: dict[str, tuple[int, Path]] = {}
-            for t, p, dg in extracted:
+            for t, p, _u, dg in extracted:
                 counts[dg] += 1
                 mt = int(t.get("mtime_ns") or 0)
                 if dg not in newest_for_hash or mt > newest_for_hash[dg][0]:
@@ -849,10 +1109,30 @@ class LibraryIndex:
                 key=lambda dg: (counts[dg], newest_for_hash[dg][0]),
                 reverse=True,
             )[0]
-            return newest_for_hash[best_dg][1]
+            yield newest_for_hash[best_dg][1]
+        finally:
+            for _t, p, should_unlink, _dg in extracted:
+                if should_unlink:
+                    p.unlink(missing_ok=True)
 
-        best = max(extracted, key=lambda item: int(item[0].get("mtime_ns") or 0))
-        return best[1]
+    def get_album_canonical_artwork_file(
+        self,
+        album_name: str,
+        exclude_track_id: str | None = None,
+        artist_hint: str = "",
+        prefer_majority: bool = True,
+    ) -> Path | None:
+        """Extract and return a cached cover JPEG for an existing non-single album."""
+        siblings = self._find_album_sibling_rows(album_name, artist_hint=artist_hint)
+        candidates = [
+            t
+            for t in siblings
+            if t.get("has_artwork") and (not exclude_track_id or t["id"] != exclude_track_id)
+        ]
+        if not candidates:
+            return None
+        best = max(candidates, key=lambda item: int(item.get("mtime_ns") or 0))
+        return extract_embedded_artwork(best["path"], best["id"], best["mtime_ns"])
 
     def sync_album_artwork_on_disk(
         self,
@@ -868,37 +1148,57 @@ class LibraryIndex:
         exclude = set(exclude_track_ids or ())
         siblings = self._find_album_sibling_rows(album_name, artist_hint=artist_hint)
         src_digest = hashlib.md5(source_artwork_path.read_bytes()).hexdigest()
-        updated_rows: list[dict[str, Any]] = []
+        updated_rows: list[tuple[dict[str, Any], int]] = []
 
         for tr in siblings:
             if tr["id"] in exclude:
                 continue
             if only_missing and tr.get("has_artwork"):
                 continue
-            # Skip rewriting tracks whose existing artwork is already byte-identical
+            # Skip rewriting tracks whose existing embedded artwork is already byte-identical
             if tr.get("has_artwork"):
+                cur_art = None
+                cur_unlink = False
                 try:
-                    cur_art = extract_embedded_artwork(tr["path"], tr["id"], tr["mtime_ns"])
+                    cur_art, cur_unlink = extract_full_artwork_temp(tr["path"])
                     if cur_art and cur_art.exists() and hashlib.md5(cur_art.read_bytes()).hexdigest() == src_digest:
                         continue
                 except Exception:
                     pass
+                finally:
+                    if cur_art and cur_unlink:
+                        cur_art.unlink(missing_ok=True)
             try:
+                old_mtime = int(tr.get("mtime_ns") or 0)
                 info = write_track_metadata(tr["path"], tags={}, artwork_path=source_artwork_path)
-                updated_rows.append(info)
+                updated_rows.append((info, old_mtime))
             except Exception:
                 continue
 
         if updated_rows:
             with self._lock, self._connect() as conn:
-                for info in updated_rows:
-                    self._upsert_track(conn, info)
+                for info, old_mtime in updated_rows:
+                    tid = self._upsert_track(conn, info)
+                    if old_mtime and old_mtime != info.get("mtime_ns"):
+                        get_artwork_cache_path(tid, old_mtime).unlink(missing_ok=True)
                 conn.commit()
                 self._invalidate_cache()
         return len(updated_rows)
 
     def sync_all_albums_artwork(self, only_missing: bool = False) -> dict[str, Any]:
         """Unify cover art across every track of every non-single album (leaves Singles untouched)."""
+        if only_missing:
+            # Fast zero-ffmpeg check: if NO indexed track in a non-single album lacks embedded artwork, exit immediately!
+            with self._lock, self._connect() as conn:
+                missing_rows = conn.execute(
+                    "SELECT id, album FROM tracks WHERE has_artwork = 0"
+                ).fetchall()
+            missing_ids = {r["id"] for r in missing_rows if not is_single_album(r["album"])}
+            if not missing_ids:
+                return {"synced_tracks": 0, "synced_albums": 0}
+        else:
+            missing_ids = None
+
         cfg = load_config()
         snap = self.get_library_snapshot(cfg.get("watched_dirs") or [], aliases=cfg.get("artist_aliases") or {})
         synced_tracks = 0
@@ -907,19 +1207,21 @@ class LibraryIndex:
             alb_name = alb.get("name") or ""
             if is_single_album(alb_name):
                 continue
-            canon_art = self.get_album_canonical_artwork_file(
+            if missing_ids is not None and not any(tid in missing_ids for tid in (alb.get("track_ids") or [])):
+                continue
+            with self._album_canonical_artwork(
                 alb_name,
                 artist_hint=alb.get("artist") or "",
                 prefer_majority=True,
-            )
-            if not canon_art:
-                continue
-            n = self.sync_album_artwork_on_disk(
-                alb_name,
-                canon_art,
-                artist_hint=alb.get("artist") or "",
-                only_missing=only_missing,
-            )
+            ) as canon_art:
+                if not canon_art:
+                    continue
+                n = self.sync_album_artwork_on_disk(
+                    alb_name,
+                    canon_art,
+                    artist_hint=alb.get("artist") or "",
+                    only_missing=only_missing,
+                )
             if n > 0:
                 synced_tracks += n
                 synced_albums += 1
@@ -934,18 +1236,21 @@ class LibraryIndex:
         if is_single_album(alb):
             return False
         art_hint = tr.get("album_artist") or tr.get("artist") or ""
-        canon_art = self.get_album_canonical_artwork_file(alb, exclude_track_id=track_id, artist_hint=art_hint)
-        if not canon_art:
-            return False
-        try:
-            updated = write_track_metadata(tr["path"], tags={}, artwork_path=canon_art)
-            with self._lock, self._connect() as conn:
-                self._upsert_track(conn, updated)
-                conn.commit()
-                self._invalidate_cache()
-            return True
-        except Exception:
-            return False
+        with self._album_canonical_artwork(alb, exclude_track_id=track_id, artist_hint=art_hint, prefer_majority=False) as canon_art:
+            if not canon_art:
+                return False
+            try:
+                old_mtime = int(tr.get("mtime_ns") or 0)
+                updated = write_track_metadata(tr["path"], tags={}, artwork_path=canon_art)
+                with self._lock, self._connect() as conn:
+                    tid = self._upsert_track(conn, updated)
+                    conn.commit()
+                    self._invalidate_cache()
+                if old_mtime and old_mtime != updated.get("mtime_ns"):
+                    get_artwork_cache_path(tid, old_mtime).unlink(missing_ok=True)
+                return True
+            except Exception:
+                return False
 
     def update_track(
         self,
@@ -961,6 +1266,7 @@ class LibraryIndex:
         if not track:
             raise FileNotFoundError("Track not found in index")
 
+        old_mtime_ns = int(track.get("mtime_ns") or 0)
         has_explicit_art = bool((artwork_url or "").strip() or (artwork_base64 or "").strip() or artwork_path)
         old_album = (track.get("album") or "").strip()
         new_album = (tags.get("album") if "album" in tags and tags["album"] is not None else old_album).strip()
@@ -970,42 +1276,62 @@ class LibraryIndex:
         ).strip()
 
         # When moving a track into an existing non-single album (or editing a coverless track in an album)
-        # without explicit new artwork, automatically inherit that album's unified cover art!
-        inherited_art: Path | None = None
-        if not has_explicit_art and not is_single_album(new_album):
-            album_changed = _norm_album_key(new_album) != _norm_album_key(old_album)
-            if album_changed or not track.get("has_artwork"):
-                inherited_art = self.get_album_canonical_artwork_file(
-                    new_album,
-                    exclude_track_id=track_id,
-                    artist_hint=new_art_hint,
-                )
-
-        updated = write_track_metadata(
-            track["path"],
-            tags=tags,
-            artwork_url=artwork_url,
-            artwork_base64=artwork_base64,
-            fallback_artwork_url=fallback_artwork_url,
-            artwork_path=artwork_path or inherited_art,
+        # without explicit new artwork, automatically inherit that album's full-res unified cover art!
+        should_inherit = (
+            not has_explicit_art
+            and not is_single_album(new_album)
+            and (_norm_album_key(new_album) != _norm_album_key(old_album) or not track.get("has_artwork"))
         )
+        if should_inherit:
+            with self._album_canonical_artwork(
+                new_album,
+                exclude_track_id=track_id,
+                artist_hint=new_art_hint,
+                prefer_majority=False,
+            ) as inherited_art:
+                updated = write_track_metadata(
+                    track["path"],
+                    tags=tags,
+                    artwork_url=artwork_url,
+                    artwork_base64=artwork_base64,
+                    fallback_artwork_url=fallback_artwork_url,
+                    artwork_path=artwork_path or inherited_art,
+                )
+        else:
+            updated = write_track_metadata(
+                track["path"],
+                tags=tags,
+                artwork_url=artwork_url,
+                artwork_base64=artwork_base64,
+                fallback_artwork_url=fallback_artwork_url,
+                artwork_path=artwork_path,
+            )
+
         with self._lock, self._connect() as conn:
             tid = self._upsert_track(conn, updated)
             conn.commit()
             self._invalidate_cache()
 
-        # When explicit new artwork is saved on any track of a non-single album, sync all tracks in that album!
+        # Immediately evict superseded mtime thumbnail so stale art-cache files never accumulate
+        if old_mtime_ns and old_mtime_ns != updated.get("mtime_ns"):
+            get_artwork_cache_path(tid, old_mtime_ns).unlink(missing_ok=True)
+
+        # When explicit new artwork is saved on any track of a non-single album, sync full-res art to all siblings!
         if propagate_album_art and has_explicit_art and not is_single_album(new_album):
             saved_row = self.get_track(tid) or updated
-            new_art_file = extract_embedded_artwork(saved_row["path"], tid, saved_row["mtime_ns"])
-            if new_art_file and new_art_file.exists():
-                self.sync_album_artwork_on_disk(
-                    new_album,
-                    new_art_file,
-                    exclude_track_ids={tid},
-                    artist_hint=new_art_hint,
-                    only_missing=False,
-                )
+            new_art_file, should_unlink = extract_full_artwork_temp(saved_row["path"])
+            try:
+                if new_art_file and new_art_file.exists():
+                    self.sync_album_artwork_on_disk(
+                        new_album,
+                        new_art_file,
+                        exclude_track_ids={tid},
+                        artist_hint=new_art_hint,
+                        only_missing=False,
+                    )
+            finally:
+                if new_art_file and should_unlink:
+                    new_art_file.unlink(missing_ok=True)
 
         return self.get_track(tid) or updated
 
@@ -1053,15 +1379,19 @@ class LibraryIndex:
                 sample = self.get_track(sample_tid)
                 if not sample:
                     continue
-                art_file = extract_embedded_artwork(sample["path"], sample["id"], sample["mtime_ns"])
-                if art_file and art_file.exists():
-                    self.sync_album_artwork_on_disk(
-                        alb_name,
-                        art_file,
-                        exclude_track_ids=touched_ids,
-                        artist_hint=art_hint,
-                        only_missing=False,
-                    )
+                art_file, should_unlink = extract_full_artwork_temp(sample["path"])
+                try:
+                    if art_file and art_file.exists():
+                        self.sync_album_artwork_on_disk(
+                            alb_name,
+                            art_file,
+                            exclude_track_ids=touched_ids,
+                            artist_hint=art_hint,
+                            only_missing=False,
+                        )
+                finally:
+                    if art_file and should_unlink:
+                        art_file.unlink(missing_ok=True)
 
         return {"updated": updated_tracks, "errors": errors}
 
@@ -1102,15 +1432,19 @@ class LibraryIndex:
             sample = self.get_track(sample_tid)
             if not sample:
                 continue
-            art_file = extract_embedded_artwork(sample["path"], sample["id"], sample["mtime_ns"])
-            if art_file and art_file.exists():
-                self.sync_album_artwork_on_disk(
-                    alb_name,
-                    art_file,
-                    exclude_track_ids=touched_with_art,
-                    artist_hint=art_hint,
-                    only_missing=False,
-                )
+            art_file, should_unlink = extract_full_artwork_temp(sample["path"])
+            try:
+                if art_file and art_file.exists():
+                    self.sync_album_artwork_on_disk(
+                        alb_name,
+                        art_file,
+                        exclude_track_ids=touched_with_art,
+                        artist_hint=art_hint,
+                        only_missing=False,
+                    )
+            finally:
+                if art_file and should_unlink:
+                    art_file.unlink(missing_ok=True)
 
         return {"updated": updated_tracks, "updated_count": len(updated_tracks), "errors": errors}
 
@@ -1314,6 +1648,9 @@ class LibraryIndex:
             conn.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
             conn.commit()
             self._invalidate_cache()
+        # Immediately evict cached thumbnail & custom sidecar for the trashed track
+        get_artwork_cache_path(track["id"], track.get("mtime_ns") or 0).unlink(missing_ok=True)
+        get_custom_artwork_path(src).unlink(missing_ok=True)
         return {"deleted": track_id, "trashed": True}
 
     def reveal_in_finder(self, track_id: str) -> bool:
@@ -1355,9 +1692,9 @@ class LibraryIndex:
             except Exception as exc:
                 errors.append({"id": tid, "error": str(exc)})
         if not is_single_album(alb):
-            canon_art = self.get_album_canonical_artwork_file(alb, artist_hint=art, prefer_majority=True)
-            if canon_art:
-                self.sync_album_artwork_on_disk(alb, canon_art, artist_hint=art, only_missing=False)
+            with self._album_canonical_artwork(alb, artist_hint=art, prefer_majority=True) as canon_art:
+                if canon_art:
+                    self.sync_album_artwork_on_disk(alb, canon_art, artist_hint=art, only_missing=False)
         self._invalidate_cache()
         return {"updated_count": len(updated), "errors": errors, "target_album": alb, "target_artist": art}
 
@@ -1367,6 +1704,8 @@ class LibraryIndex:
         items: list[dict[str, Any]],
         format_choice: str = "keep_original",
         cfg: dict[str, Any] | None = None,
+        auto_ai_tag: bool = False,
+        ai_tagger: Any = None,
     ) -> dict[str, Any]:
         """Commit staged dropped audio files into download_dir, tagging/converting & indexing them."""
         if cfg is None:
@@ -1389,10 +1728,8 @@ class LibraryIndex:
                 if nk:
                     existing_album_artist.setdefault(nk, (alb["name"], alb["artist"]))
 
-        # Pre-load staged entries and compute dominant artist per new album within this batch
-        loaded_entries: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
-        batch_alb_weights: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-        batch_alb_display: dict[str, str] = {}
+        # Pre-load staged entries
+        raw_loaded: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
         for req in items or []:
             sid = str(req.get("stage_id") or "").strip()
             if not sid:
@@ -1401,6 +1738,36 @@ class LibraryIndex:
             if not meta:
                 continue
             probed = meta.get("probed") or {}
+            raw_loaded.append((dict(req), meta, probed))
+
+        # Optional server-side AI tagging fallback if user clicked Import before frontend AI completed
+        if auto_ai_tag and ai_tagger and raw_loaded:
+            try:
+                ai_map = ai_tagger(raw_loaded, cfg) or {}
+                for req, meta, probed in raw_loaded:
+                    sid = str(meta.get("stage_id") or "")
+                    ai_hit = ai_map.get(sid)
+                    if not isinstance(ai_hit, dict):
+                        continue
+                    req_tags = dict(req.get("tags") or {})
+                    ai_tags = ai_hit.get("tags") or {}
+                    for k in ("title", "artist", "album", "album_artist", "year", "genre"):
+                        if not str(req_tags.get(k) or "").strip() and str(ai_tags.get(k) or "").strip():
+                            req_tags[k] = str(ai_tags[k]).strip()
+                    req["tags"] = req_tags
+                    has_explicit = bool((req.get("artwork_url") or "").strip() or (req.get("artwork_base64") or "").strip())
+                    if not has_explicit and ai_hit.get("artwork_url") and not probed.get("has_artwork"):
+                        req["artwork_url"] = ai_hit["artwork_url"]
+                        if ai_hit.get("fallback_artwork_url"):
+                            req["fallback_artwork_url"] = ai_hit["fallback_artwork_url"]
+            except Exception as ai_exc:
+                print(f"[LocalVault] Staged import AI tag skipped: {ai_exc}", flush=True)
+
+        # Compute dominant artist per new album within this batch
+        loaded_entries: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+        batch_alb_weights: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        batch_alb_display: dict[str, str] = {}
+        for req, meta, probed in raw_loaded:
             tags = dict(req.get("tags") or {})
             eff_alb = (tags.get("album") if tags.get("album") is not None else probed.get("album") or "").strip()
             eff_art = (tags.get("artist") if tags.get("artist") is not None else probed.get("artist") or "").strip()
@@ -1441,26 +1808,36 @@ class LibraryIndex:
                     dest_dir = base_dir
 
                 has_req_art = bool((req.get("artwork_url") or "").strip() or (req.get("artwork_base64") or "").strip())
-                inherited_album_art: Path | None = None
-                if not has_req_art and not is_single_album(eff_alb):
-                    inherited_album_art = self.get_album_canonical_artwork_file(
-                        eff_alb,
-                        artist_hint=prim,
-                        prefer_majority=True,
-                    )
-
                 try:
-                    created = import_staged_file(
-                        saved_path=saved_path,
-                        orig_probed=probed,
-                        dest_dir=dest_dir,
-                        format_choice=format_choice,
-                        tags=tags,
-                        artwork_url=req.get("artwork_url") or None,
-                        artwork_base64=req.get("artwork_base64") or None,
-                        fallback_artwork_url=req.get("fallback_artwork_url") or None,
-                        artwork_path=inherited_album_art,
-                    )
+                    if not has_req_art and not is_single_album(eff_alb):
+                        with self._album_canonical_artwork(
+                            eff_alb,
+                            artist_hint=prim,
+                            prefer_majority=False,
+                        ) as inherited_album_art:
+                            created = import_staged_file(
+                                saved_path=saved_path,
+                                orig_probed=probed,
+                                dest_dir=dest_dir,
+                                format_choice=format_choice,
+                                tags=tags,
+                                artwork_url=req.get("artwork_url") or None,
+                                artwork_base64=req.get("artwork_base64") or None,
+                                fallback_artwork_url=req.get("fallback_artwork_url") or None,
+                                artwork_path=inherited_album_art,
+                            )
+                    else:
+                        created = import_staged_file(
+                            saved_path=saved_path,
+                            orig_probed=probed,
+                            dest_dir=dest_dir,
+                            format_choice=format_choice,
+                            tags=tags,
+                            artwork_url=req.get("artwork_url") or None,
+                            artwork_base64=req.get("artwork_base64") or None,
+                            fallback_artwork_url=req.get("fallback_artwork_url") or None,
+                            artwork_path=None,
+                        )
                     imported_paths.extend(created)
                 except Exception as exc:
                     errors.append({"stage_id": meta.get("stage_id", ""), "filename": meta.get("original_filename", ""), "error": str(exc)})
@@ -1495,15 +1872,20 @@ class LibraryIndex:
                 if nk not in touched_albs or tr.get("has_artwork"):
                     touched_albs[nk] = (alb, tr.get("album_artist") or tr.get("artist") or "", any_explicit_art, tr["id"])
             for alb_name, art_hint, explicit_art, sample_tid in touched_albs.values():
-                src_art = None
                 if explicit_art:
                     sample = self.get_track(sample_tid)
                     if sample:
-                        src_art = extract_embedded_artwork(sample["path"], sample["id"], sample["mtime_ns"])
-                if not src_art:
-                    src_art = self.get_album_canonical_artwork_file(alb_name, artist_hint=art_hint, prefer_majority=True)
-                if src_art:
-                    self.sync_album_artwork_on_disk(alb_name, src_art, artist_hint=art_hint, only_missing=False)
+                        src_art, should_unlink = extract_full_artwork_temp(sample["path"])
+                        try:
+                            if src_art and src_art.exists():
+                                self.sync_album_artwork_on_disk(alb_name, src_art, artist_hint=art_hint, only_missing=False)
+                                continue
+                        finally:
+                            if src_art and should_unlink:
+                                src_art.unlink(missing_ok=True)
+                with self._album_canonical_artwork(alb_name, artist_hint=art_hint, prefer_majority=True) as src_art:
+                    if src_art:
+                        self.sync_album_artwork_on_disk(alb_name, src_art, artist_hint=art_hint, only_missing=False)
 
         return {
             "imported": indexed_tracks,

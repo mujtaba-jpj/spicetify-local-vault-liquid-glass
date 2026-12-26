@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import mimetypes
 import os
@@ -20,10 +21,11 @@ from urllib.parse import parse_qs, unquote, urlparse
 # Ensure sibling modules import cleanly regardless of CWD
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from config import load_config, save_config
+from config import CONFIG_DIR, load_config, save_config
 from library_index import LibraryIndex
 from media_engine import (
     DownloadManager,
+    cleanup_stale_staging,
     delete_staging_batch,
     detect_tool_versions,
     get_artist_portrait_path,
@@ -34,11 +36,14 @@ from media_engine import (
 )
 from metadata_ai import (
     analyze_tracks,
+    prune_metadata_cache,
     resolve_active_provider,
     search_artist_portraits,
     search_ranked_artwork,
     test_ai_connection,
 )
+
+LOGS_DIR = CONFIG_DIR / "logs"
 
 INDEX = LibraryIndex()
 
@@ -52,10 +57,146 @@ def _on_download_complete(file_path: str) -> None:
         print(f"[LocalVault] Failed to index downloaded file {file_path}: {exc}", flush=True)
 
 
-DOWNLOADS = DownloadManager(on_complete=_on_download_complete, max_workers=2)
+def _ai_tag_download_job(job: Any) -> dict[str, Any] | None:
+    """Run AI metadata + artwork analysis on a freshly downloaded track before tagging/saving."""
+    cfg = load_config()
+    snap = INDEX.get_library_snapshot(cfg["watched_dirs"], aliases=cfg.get("artist_aliases"))
+    raw_alb = (job.album or "").strip()
+    draft = {
+        "id": job.id,
+        "filename": f"{job.raw_title or job.title}.m4a",
+        "folder": "",
+        "title": job.raw_title or job.title,
+        "artist": job.artist,
+        "album": "" if raw_alb.lower() in {"singles", "single", "unknown album"} else raw_alb,
+        "album_artist": job.album_artist or job.artist,
+        "year": job.year,
+        "genre": job.genre,
+        "duration": 0,
+        "has_artwork": False,
+    }
+    res = analyze_tracks(
+        target_tracks=[draft],
+        all_tracks=snap["tracks"],
+        cfg=cfg,
+        use_ai=True,
+        use_music_db=True,
+        fetch_artwork=bool(job.embed_artwork and cfg.get("auto_fetch_artwork", True)),
+        always_fetch_artwork=True,
+        treat_single_as_unknown=True,
+    )
+    first = (res.get("results") or [None])[0]
+    if not first:
+        return None
+    sug = first.get("suggested") or {}
+    art_cands = first.get("artwork_candidates") or []
+    best_art = art_cands[0] if (art_cands and art_cands[0].get("score", 0) >= 65) else None
+    out: dict[str, Any] = {
+        "title": sug.get("title") or job.title,
+        "artist": sug.get("artist") or job.artist,
+        "album": sug.get("album") or job.album or "Single",
+        "album_artist": sug.get("album_artist") or sug.get("artist") or job.album_artist,
+        "year": sug.get("year") or job.year,
+        "genre": sug.get("genre") or job.genre,
+    }
+    if best_art and best_art.get("url"):
+        out["artwork_url"] = best_art["url"]
+        if best_art.get("thumb"):
+            out["fallback_artwork_url"] = best_art["thumb"]
+    return out
+
+
+def _ai_tag_staged_entries(
+    raw_loaded: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]],
+    cfg: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Run AI metadata + artwork analysis on staged local audio files before commit."""
+    snap = INDEX.get_library_snapshot(cfg["watched_dirs"], aliases=cfg.get("artist_aliases"))
+    drafts: list[dict[str, Any]] = []
+    for req, meta, probed in raw_loaded:
+        sid = str(meta.get("stage_id") or "")
+        req_tags = req.get("tags") or {}
+        rel = str(meta.get("rel_path") or "")
+        folder_name = rel.split("/")[-2] if "/" in rel else ""
+        drafts.append(
+            {
+                "id": sid,
+                "filename": meta.get("original_filename") or probed.get("filename") or "",
+                "folder": folder_name,
+                "title": req_tags.get("title") or probed.get("title") or "",
+                "artist": req_tags.get("artist") or probed.get("artist") or "",
+                "album": req_tags.get("album") or probed.get("album") or "",
+                "album_artist": req_tags.get("album_artist") or probed.get("album_artist") or "",
+                "year": req_tags.get("year") or probed.get("year") or "",
+                "genre": req_tags.get("genre") or probed.get("genre") or "",
+                "duration": probed.get("duration") or 0,
+                "has_artwork": bool(probed.get("has_artwork")),
+            }
+        )
+    if not drafts:
+        return {}
+    res = analyze_tracks(
+        target_tracks=drafts,
+        all_tracks=snap["tracks"],
+        cfg=cfg,
+        use_ai=True,
+        use_music_db=True,
+        fetch_artwork=bool(cfg.get("auto_fetch_artwork", True)),
+        treat_single_as_unknown=True,
+    )
+    out: dict[str, dict[str, Any]] = {}
+    for item in res.get("results") or []:
+        tid = str(item.get("id") or "")
+        if not tid:
+            continue
+        art_cands = item.get("artwork_candidates") or []
+        best_art = art_cands[0] if (art_cands and art_cands[0].get("score", 0) >= 65) else None
+        out[tid] = {
+            "tags": item.get("suggested") or {},
+            "artwork_url": best_art["url"] if best_art else None,
+            "fallback_artwork_url": best_art.get("thumb") if best_art else None,
+        }
+    return out
+
+
+DOWNLOADS = DownloadManager(
+    on_complete=_on_download_complete,
+    ai_tagger=_ai_tag_download_job,
+    max_workers=2,
+)
 TOOL_VERSIONS = detect_tool_versions()
 PLAYBACK_LOGS: list[dict[str, Any]] = []
 _LOG_LOCK = threading.Lock()
+
+
+def rotate_log_files(max_bytes: int = 131_072, keep_bytes: int = 32_768) -> dict[str, int]:
+    """Trim oversized companion log files in place (preserving LaunchAgent file inodes)."""
+    trimmed_files = 0
+    reclaimed_bytes = 0
+    if not LOGS_DIR.exists():
+        return {"trimmed_files": 0, "reclaimed_bytes": 0}
+    with _LOG_LOCK:
+        for log_path in LOGS_DIR.glob("*.log"):
+            try:
+                sz = log_path.stat().st_size
+                if sz <= max_bytes:
+                    continue
+                with log_path.open("r+b") as fh:
+                    tail_len = min(keep_bytes, sz)
+                    fh.seek(sz - tail_len)
+                    tail = fh.read(tail_len)
+                    # Align to next full line so we don't leave a cut prefix
+                    nl = tail.find(b"\n")
+                    if nl != -1 and nl + 1 < len(tail):
+                        tail = tail[nl + 1:]
+                    fh.seek(0)
+                    fh.write(tail)
+                    fh.truncate(len(tail))
+                trimmed_files += 1
+                reclaimed_bytes += max(0, sz - len(tail))
+            except OSError:
+                continue
+    return {"trimmed_files": trimmed_files, "reclaimed_bytes": reclaimed_bytes}
 
 
 def pick_macos_folder(prompt: str = "Choose Spotify Local Files folder") -> str | None:
@@ -75,7 +216,15 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
     timeout = 30
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        # Compact structured logging (lock avoids buffered stdout contention across threads)
+        # Suppress noisy routine 2xx/3xx GET/OPTIONS access logs so logs stay tiny (<128 KB).
+        # Still log all HTTP errors (>=400) and state-mutating requests.
+        if self.command in {"GET", "HEAD", "OPTIONS"} and len(args) >= 2:
+            try:
+                status_code = int(str(args[1]).split()[0])
+                if status_code < 400:
+                    return
+            except (ValueError, IndexError):
+                pass
         with _LOG_LOCK:
             try:
                 sys.stdout.write(f"[LocalVault] {self.command} {self.path} -> {fmt % args}\n")
@@ -151,6 +300,12 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
 
             if path == "/api/config":
                 self._send_json({"ok": True, "config": load_config()})
+                return
+
+            if path == "/api/storage":
+                cfg = load_config()
+                stats = INDEX.get_storage_stats(cfg["watched_dirs"], aliases=cfg.get("artist_aliases"))
+                self._send_json({"ok": True, "storage": stats})
                 return
 
             if path == "/api/ai/status":
@@ -422,6 +577,7 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                 batch_id = str(body.get("batch_id") or "").strip()
                 items = body.get("items") or []
                 format_choice = str(body.get("format_choice") or "keep_original").strip()
+                auto_ai_tag = bool(body.get("auto_ai_tag", False))
                 if not batch_id or not isinstance(items, list) or not items:
                     raise ValueError("batch_id and at least one staged item are required")
                 res = INDEX.commit_staged_import(
@@ -429,6 +585,8 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                     items=items,
                     format_choice=format_choice,
                     cfg=cfg,
+                    auto_ai_tag=auto_ai_tag,
+                    ai_tagger=_ai_tag_staged_entries if auto_ai_tag else None,
                 )
                 self._send_json({"ok": True, **res})
                 return
@@ -479,8 +637,48 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                 cfg = load_config()
                 force = bool(body.get("force", False))
                 summary = INDEX.scan_directories(cfg["watched_dirs"], force=force)
+                if summary.get("removed") or summary.get("updated"):
+                    threading.Thread(
+                        target=INDEX.prune_art_cache,
+                        kwargs={"watched_dirs": cfg["watched_dirs"], "aliases": cfg.get("artist_aliases"), "compact_oversized": False},
+                        daemon=True,
+                    ).start()
                 snap = INDEX.get_library_snapshot(cfg["watched_dirs"], aliases=cfg.get("artist_aliases"))
                 self._send_json({"ok": True, "scan": summary, **snap})
+                return
+
+            if path == "/api/maintenance/cleanup":
+                cfg = load_config()
+                clear_meta = bool(body.get("clear_metadata_cache", False))
+                staging_res = cleanup_stale_staging(max_age_seconds=int(body.get("staging_max_age_sec", 0)))
+                art_res = INDEX.prune_art_cache(
+                    watched_dirs=cfg["watched_dirs"],
+                    aliases=cfg.get("artist_aliases"),
+                    compact_oversized=True,
+                )
+                meta_res = prune_metadata_cache(clear_all=clear_meta)
+                log_res = rotate_log_files(max_bytes=65_536, keep_bytes=16_384)
+                db_res = INDEX.optimize_db(force_vacuum=True)
+                reclaimed = (
+                    staging_res.get("reclaimed_bytes", 0)
+                    + art_res.get("reclaimed_bytes", 0)
+                    + meta_res.get("reclaimed_bytes", 0)
+                    + log_res.get("reclaimed_bytes", 0)
+                    + db_res.get("reclaimed_bytes", 0)
+                )
+                storage = INDEX.get_storage_stats(cfg["watched_dirs"], aliases=cfg.get("artist_aliases"))
+                self._send_json(
+                    {
+                        "ok": True,
+                        "reclaimed_bytes": reclaimed,
+                        "staging": staging_res,
+                        "art_cache": art_res,
+                        "metadata_cache": meta_res,
+                        "logs": log_res,
+                        "database": db_res,
+                        "storage": storage,
+                    }
+                )
                 return
 
             if path == "/api/tracks/batch-edit":
@@ -513,6 +711,46 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                         test_cfg[k] = body[k]
                 res = test_ai_connection(test_cfg)
                 self._send_json(res)
+                return
+
+            if path == "/api/metadata/analyze-drafts":
+                cfg = load_config()
+                snap = INDEX.get_library_snapshot(cfg["watched_dirs"], aliases=cfg.get("artist_aliases"))
+                all_tracks = snap["tracks"]
+                raw_drafts = body.get("drafts") or []
+                if not isinstance(raw_drafts, list) or not raw_drafts:
+                    raise ValueError("At least one draft track is required")
+                targets = []
+                for idx, d in enumerate(raw_drafts[:25]):
+                    if not isinstance(d, dict):
+                        continue
+                    targets.append(
+                        {
+                            "id": str(d.get("id") or f"draft-{idx}"),
+                            "filename": str(d.get("filename") or d.get("title") or ""),
+                            "folder": str(d.get("folder") or ""),
+                            "title": str(d.get("title") or ""),
+                            "artist": str(d.get("artist") or ""),
+                            "album": str(d.get("album") or ""),
+                            "album_artist": str(d.get("album_artist") or d.get("artist") or ""),
+                            "year": str(d.get("year") or ""),
+                            "genre": str(d.get("genre") or ""),
+                            "duration": float(d.get("duration") or 0),
+                            "has_artwork": bool(d.get("has_artwork", False)),
+                        }
+                    )
+                res = analyze_tracks(
+                    target_tracks=targets,
+                    all_tracks=all_tracks,
+                    cfg=cfg,
+                    use_ai=bool(body.get("use_ai", True)),
+                    use_music_db=bool(body.get("use_music_db", True)),
+                    fetch_artwork=body.get("fetch_artwork"),
+                    user_hint=str(body.get("user_hint") or ""),
+                    always_fetch_artwork=bool(body.get("always_fetch_artwork", False)),
+                    treat_single_as_unknown=bool(body.get("treat_single_as_unknown", True)),
+                )
+                self._send_json({"ok": True, **res})
                 return
 
             if path == "/api/metadata/analyze":
@@ -608,8 +846,8 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
 
             if path == "/api/debug/playback":
                 PLAYBACK_LOGS.append(body)
-                if len(PLAYBACK_LOGS) > 60:
-                    del PLAYBACK_LOGS[:-60]
+                if len(PLAYBACK_LOGS) > 30:
+                    del PLAYBACK_LOGS[:-30]
                 self._send_json({"ok": True})
                 return
 
@@ -695,15 +933,43 @@ def main() -> None:
     host = os.environ.get("LOCAL_VAULT_HOST", cfg.get("host", "127.0.0.1"))
     port = int(os.environ.get("LOCAL_VAULT_PORT", cfg.get("port", 48721)))
 
-    # Initial background scan + artwork cache pre-warm so server starts instantaneously
+    # Initial background scan + lightweight storage housekeeping so server starts instantaneously
     def _initial_scan() -> None:
         try:
+            log_res = rotate_log_files()
+            staging_res = cleanup_stale_staging(max_age_seconds=3600)
             stats = INDEX.scan_directories(cfg["watched_dirs"], force=False)
             print(f"[LocalVault] Initial scan complete: {stats}", flush=True)
             art_sync = INDEX.sync_all_albums_artwork(only_missing=True)
             if art_sync.get("synced_tracks"):
                 print(f"[LocalVault] Synced missing album artwork: {art_sync}", flush=True)
-            INDEX.warm_artwork_cache(max_items=80)
+            art_prune = INDEX.prune_art_cache(
+                watched_dirs=cfg["watched_dirs"],
+                aliases=cfg.get("artist_aliases"),
+                compact_oversized=True,
+            )
+            meta_prune = prune_metadata_cache(clear_all=False, release_memory=True)
+            db_opt = INDEX.optimize_db(force_vacuum=False)
+            warmed = INDEX.warm_artwork_cache(
+                max_items=24,
+                watched_dirs=cfg["watched_dirs"],
+                aliases=cfg.get("artist_aliases"),
+            )
+            gc.collect()
+            reclaimed = (
+                staging_res.get("reclaimed_bytes", 0)
+                + art_prune.get("reclaimed_bytes", 0)
+                + meta_prune.get("reclaimed_bytes", 0)
+                + log_res.get("reclaimed_bytes", 0)
+                + db_opt.get("reclaimed_bytes", 0)
+            )
+            if reclaimed > 0 or art_prune.get("removed_files") or db_opt.get("vacuumed") or warmed:
+                print(
+                    f"[LocalVault] Maintenance: reclaimed {reclaimed // 1024} KB "
+                    f"(art -{art_prune.get('removed_files', 0)}/compacted {art_prune.get('compacted_files', 0)}, "
+                    f"staging -{staging_res.get('removed_batches', 0)}, db_vacuum={db_opt.get('vacuumed')}, warmed={warmed})",
+                    flush=True,
+                )
         except Exception as exc:
             print(f"[LocalVault] Initial scan error: {exc}", flush=True)
 

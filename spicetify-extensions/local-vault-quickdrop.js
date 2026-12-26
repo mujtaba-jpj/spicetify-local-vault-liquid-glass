@@ -396,10 +396,37 @@
     navObserver.observe(nav, { childList: true, subtree: true });
   }
 
-  Spicetify.Platform.History.listen(() => {
+  const IMPORT_REDIRECT_PATHS = [
+    "/playlist/37i9dQZEVXhds8kU6ckEgw",
+    "/collection/local-files",
+  ];
+
+  Spicetify.Platform.History.listen((loc) => {
     lvNavTip?.hide?.();
     syncActiveState();
     setTimeout(syncBrowseButton, 60);
+
+    // Layer-2 persistent backup: if Spotify's native Import modal redirects to Local Files
+    // right after submitting an upload from Local Vault, bounce cleanly back to Local Vault.
+    const pathname = (loc?.pathname || "").replace(/\/+$/, "");
+    const guardUntil = Number(window.__LV_KEEP_IN_VAULT_UNTIL__ || 0);
+    if (guardUntil > Date.now() && IMPORT_REDIRECT_PATHS.includes(pathname)) {
+      const returnPath = window.__LV_RETURN_PATH__ || "/local-vault";
+      window.__LV_KEEP_IN_VAULT_UNTIL__ = 0;
+      setTimeout(() => {
+        try {
+          if (Spicetify.Platform.History.entries?.length > 1) {
+            const curIdx = Spicetify.Platform.History.index;
+            const prev = curIdx > 0 ? Spicetify.Platform.History.entries[curIdx - 1] : null;
+            if (prev?.pathname?.startsWith("/local-vault")) {
+              Spicetify.Platform.History.goBack();
+              return;
+            }
+          }
+          Spicetify.Platform.History.replace(returnPath);
+        } catch {}
+      }, 0);
+    }
   });
   attachNavObserver();
 
@@ -496,11 +523,20 @@
   });
 
   // ---------------------------------------------------------------------------
-  // Local File Next / Previous Safeguard (Skip Forward/Back buttons + Media Keys)
-  // Handles BOTH enabled & disabled Spotify skip buttons and media keys when a
-  // spotify:local: track fails to advance natively on Spotify Desktop.
+  // Local File Next / Previous Safeguard (Skip Buttons + Keyboard + Media Keys)
+  // Handles:
+  //  1. Enabled & disabled Spotify Skip Forward/Back buttons
+  //  2. Keyboard shortcuts: Cmd+Right/Left, Ctrl+Right/Left, MediaTrackNext/Prev, F9/F7
+  //  3. macOS hardware F9/F7 (MPRemoteCommandCenter) & Now-Playing seek-10s/15s fallback
+  //     on both device-local (spotify:local:) and cloud-imported local files, while
+  //     preserving intentional progress-bar scrubbing & Shift+Arrow seeking.
   // ---------------------------------------------------------------------------
+  const SPOTIFY_IMPORTED_URI = "spotify:playlist:37i9dQZEVXhds8kU6ckEgw";
   let _lvSkipLock = false;
+  let _lastDirectSkipAt = 0;
+  let _lastPointerSeekAt = 0;
+  let _lastIntentionalSeekKeyAt = 0;
+  let _trackPosTracker = null; // { uri, position, timestamp, isPaused, speed }
 
   function logSkipDiag(payload) {
     fetch("http://127.0.0.1:48721/api/debug/playback", {
@@ -510,20 +546,40 @@
     }).catch(() => {});
   }
 
-  async function forceAdvanceLocalTrack(direction, trigger = "unknown") {
+  function isNearSeekStep(absMs) {
+    return (
+      Math.abs(absMs - 5000) <= 2000 ||
+      Math.abs(absMs - 10000) <= 2000 ||
+      Math.abs(absMs - 15000) <= 2000
+    );
+  }
+
+  async function forceAdvanceLocalTrack(direction, trigger = "unknown", extraDiag = null) {
     if (_lvSkipLock) return;
     const playerApi = Spicetify.Platform?.PlayerAPI;
     if (!playerApi) return;
     const before = playerApi.getState?.();
-    const curUri = before?.item?.uri || "";
-    if (!curUri.startsWith("spotify:local:")) return;
+    if (!isCurrentTrackLocal(before)) return;
+    const curUri = String(before?.item?.uri || "");
+    if (!curUri) return;
+    const localFileUri = String(before?.item?.metadata?.local_file_uri || "");
+    const ctxUri = String(before?.context?.uri || "");
+
     _lvSkipLock = true;
+    _lastDirectSkipAt = Date.now();
+    _trackPosTracker = null;
 
     try {
-      // 1. If Local Vault started an active queue (e.g. an Album or Artist), step cleanly inside THAT queue!
+      const manualNextQueued = direction > 0 && before?.nextItems?.[0]?.provider === "queue";
+      const inLocalVaultCtx = !ctxUri || ctxUri === "spotify:internal:local-files" || ctxUri === "spotify:local-files";
+
+      // 1. If Local Vault owns the active queue (and user didn't manually queue a track next),
+      //    step cleanly inside THAT exact album/artist/tracks queue!
       const activeQ = window.__LV_ACTIVE_QUEUE__;
-      if (activeQ?.items?.length >= 2) {
-        const curIdx = activeQ.items.findIndex((x) => x.uri === curUri);
+      if (!manualNextQueued && inLocalVaultCtx && activeQ?.items?.length >= 2) {
+        const curIdx = activeQ.items.findIndex(
+          (x) => x.uri === curUri || (localFileUri && x.uri === localFileUri)
+        );
         if (curIdx !== -1) {
           const nextIdx = (curIdx + (direction > 0 ? 1 : -1) + activeQ.items.length) % activeQ.items.length;
           const target = activeQ.items[nextIdx];
@@ -532,13 +588,14 @@
             { featureIdentifier: "local_files" },
             { skipTo: { uri: target.uri, uid: target.uid, index: nextIdx } }
           );
-          logSkipDiag({ strategy: "skip-active-queue", trigger, direction, beforeUri: curUri, targetUri: target.uri, nextIdx, count: activeQ.items.length });
+          _trackPosTracker = { uri: target.uri, position: 0, timestamp: Date.now(), isPaused: false, speed: 1 };
+          logSkipDiag({ strategy: "skip-active-queue", trigger, direction, beforeUri: curUri, targetUri: target.uri, nextIdx, count: activeQ.items.length, ...(extraDiag || {}) });
           return;
         }
       }
 
-      // 2. If Spotify's own state has nextItems/previousItems (e.g. local file inside a normal Spotify playlist),
-      //    try explicit skipToNext(track) / Cosmos skip_next endpoint!
+      // 2. If Spotify's own state has nextItems/previousItems (e.g. normal playlist, Imported Library, or manual Queue),
+      //    advance cleanly to that neighbor (and fall back to direct context skipTo if skipToNext/Prev stalls).
       const list = direction > 0 ? before?.nextItems || [] : before?.previousItems || [];
       const neighbor = list[0];
       if (neighbor?.uri) {
@@ -547,12 +604,32 @@
             await playerApi.skipToNext?.({ uri: neighbor.uri, uid: neighbor.uid ?? null });
           } else {
             await playerApi.skipToPrevious?.();
+            await new Promise((r) => setTimeout(r, 120));
+            const mid = playerApi.getState?.();
+            // skipToPrevious passes allowSeeking:true, so a first call past 3s only restarts to 0:00; call once more to step back!
+            if (mid?.item?.uri === curUri) {
+              await playerApi.skipToPrevious?.();
+            }
           }
-          await new Promise((r) => setTimeout(r, 150));
+          await new Promise((r) => setTimeout(r, 140));
           const after1 = playerApi.getState?.();
           if (after1?.item?.uri && after1.item.uri !== curUri) {
-            logSkipDiag({ strategy: "skip-explicit-neighbor", trigger, direction, beforeUri: curUri, afterUri: after1.item.uri });
+            logSkipDiag({ strategy: "skip-explicit-neighbor", trigger, direction, beforeUri: curUri, afterUri: after1.item.uri, ...(extraDiag || {}) });
             return;
+          }
+          // Direct context jump fallback (works for Imported Library & playlists when skipToNext/Prev stalls)
+          if (ctxUri && ctxUri !== "spotify:internal:local-files") {
+            await playerApi.play(
+              { uri: ctxUri },
+              { featureIdentifier: "local_files" },
+              { skipTo: { uri: neighbor.uri, ...(neighbor.uid ? { uid: neighbor.uid } : {}) } }
+            );
+            await new Promise((r) => setTimeout(r, 150));
+            const afterCtx = playerApi.getState?.();
+            if (afterCtx?.item?.uri && afterCtx.item.uri !== curUri) {
+              logSkipDiag({ strategy: "skip-context-jump", trigger, direction, beforeUri: curUri, afterUri: afterCtx.item.uri, ...(extraDiag || {}) });
+              return;
+            }
           }
         } catch {}
       }
@@ -566,7 +643,7 @@
           await new Promise((r) => setTimeout(r, 160));
           const after2 = playerApi.getState?.();
           if (after2?.item?.uri && after2.item.uri !== curUri) {
-            logSkipDiag({ strategy: "skip-cosmos", trigger, direction, beforeUri: curUri, afterUri: after2.item.uri });
+            logSkipDiag({ strategy: "skip-cosmos", trigger, direction, beforeUri: curUri, afterUri: after2.item.uri, ...(extraDiag || {}) });
             return;
           }
         }
@@ -578,7 +655,9 @@
       const res = await lfa.getTracks();
       const raw = Array.isArray(res) ? res : res?.items || [];
       if (raw.length < 2) return;
-      const curIdx = raw.findIndex((x) => x?.uri === curUri);
+      const curIdx = raw.findIndex(
+        (x) => x?.uri === curUri || (localFileUri && x?.uri === localFileUri)
+      );
       const nextIdx =
         curIdx === -1
           ? 0
@@ -595,20 +674,23 @@
         { featureIdentifier: "local_files" },
         { skipTo: { uri: target.uri, uid: target.uid, index: nextIdx } }
       );
-      logSkipDiag({ strategy: "skip-local-files-fallback", trigger, direction, beforeUri: curUri, targetUri: target.uri, nextIdx, count: pageItems.length });
+      _trackPosTracker = { uri: target.uri, position: 0, timestamp: Date.now(), isPaused: false, speed: 1 };
+      logSkipDiag({ strategy: "skip-local-files-fallback", trigger, direction, beforeUri: curUri, targetUri: target.uri, nextIdx, count: pageItems.length, ...(extraDiag || {}) });
     } catch (err) {
-      logSkipDiag({ strategy: "skip-error", trigger, direction, beforeUri: curUri, error: String(err?.message || err) });
+      logSkipDiag({ strategy: "skip-error", trigger, direction, beforeUri: curUri, error: String(err?.message || err), ...(extraDiag || {}) });
     } finally {
       setTimeout(() => {
         _lvSkipLock = false;
-      }, 260);
+      }, 320);
     }
   }
 
   function scheduleSkipRecoveryIfStuck(direction, trigger) {
     const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+    if (!isCurrentTrackLocal(st)) return;
     const curUri = st?.item?.uri || "";
-    if (!curUri.startsWith("spotify:local:")) return;
+    if (!curUri) return;
+    _lastDirectSkipAt = Date.now();
     setTimeout(() => {
       const after = Spicetify.Platform?.PlayerAPI?.getState?.();
       if (after?.item?.uri === curUri) {
@@ -617,17 +699,148 @@
     }, 180);
   }
 
+  // Detect unsolicited ~5s/10s/15s seek jumps caused by macOS hardware media keys (▶▶ / ◀◀ via MPRemoteCommandCenter)
+  // or Spotify episode/local fallback when pressing keyboard next/previous on a local file.
+  function inspectLocalSeekJump(st) {
+    if (!st?.item?.uri) {
+      _trackPosTracker = null;
+      return;
+    }
+    const curUri = String(st.item.uri);
+    const isLocal = isCurrentTrackLocal(st);
+    const pos = Number(st.positionAsOfTimestamp);
+    const now = Date.now();
+    const rawTs = Number(st.timestamp);
+    const ts = Number.isFinite(rawTs) && rawTs > 0 ? rawTs : now;
+    const isPaused = Boolean(st.isPaused);
+    const speed = Number(st.speed) || 1;
+    const dur = Number(st.duration || st.item?.duration?.milliseconds || 0);
+
+    const prev = _trackPosTracker;
+    const nextSnap = Number.isFinite(pos)
+      ? { uri: curUri, position: pos, timestamp: ts, isPaused, speed }
+      : null;
+
+    if (!isLocal || !prev || !nextSnap || prev.uri !== curUri) {
+      _trackPosTracker = nextSnap;
+      return;
+    }
+
+    // Same immutable snapshot re-emitted (e.g. volume/heart change) -> ignore
+    if (ts === prev.timestamp && pos === prev.position) {
+      _trackPosTracker = nextSnap;
+      return;
+    }
+
+    const elapsed = prev.isPaused ? 0 : Math.max(0, ts - prev.timestamp) * prev.speed;
+    const expectedPos = prev.position + elapsed;
+    const deltaMs = pos - expectedPos;
+
+    if (
+      _lvSkipLock ||
+      now - _lastDirectSkipAt < 350 ||
+      now - _lastPointerSeekAt < 1800 ||
+      now - _lastIntentionalSeekKeyAt < 1200
+    ) {
+      _trackPosTracker = nextSnap;
+      return;
+    }
+
+    // Note: Do NOT bail on st.isBuffering — Spotify often emits isBuffering=true on the exact frame a seek lands!
+    const isStepForward =
+      deltaMs >= 2500 &&
+      deltaMs <= 18500 &&
+      (pos - prev.position >= 2500 || isNearSeekStep(deltaMs));
+
+    const isStepBack =
+      !st.isBuffering &&
+      deltaMs <= -2500 &&
+      deltaMs >= -18500 &&
+      (isNearSeekStep(-deltaMs) || prev.position - pos >= 1500);
+
+    const isBufferingStepBack =
+      Boolean(st.isBuffering) &&
+      deltaMs <= -2500 &&
+      deltaMs >= -18500 &&
+      isNearSeekStep(-deltaMs);
+
+    // Pressing Previous/◀◀ during the first ~18s clamps seek backward to 0:00 (ignore Repeat-One natural track wrap)
+    const isNaturalTrackEndLoop = dur > 0 && expectedPos >= dur - 2500;
+    const isClampBackToZero =
+      !isNaturalTrackEndLoop &&
+      pos <= 400 &&
+      expectedPos >= 800 &&
+      expectedPos <= 20000 &&
+      deltaMs <= -800;
+
+    if (isStepForward || isStepBack || isBufferingStepBack || isClampBackToZero) {
+      _trackPosTracker = null;
+      forceAdvanceLocalTrack(isStepForward ? 1 : -1, "media-key-seek-intercept", {
+        deltaMs: Math.round(deltaMs),
+        expectedPos: Math.round(expectedPos),
+        pos: Math.round(pos),
+        isBuffering: Boolean(st.isBuffering),
+      });
+      return;
+    }
+
+    if (Math.abs(deltaMs) >= 1500) {
+      logSkipDiag({
+        strategy: "seek-unmatched",
+        uri: curUri,
+        deltaMs: Math.round(deltaMs),
+        expectedPos: Math.round(expectedPos),
+        pos: Math.round(pos),
+        prevPos: Math.round(prev.position),
+        isBuffering: Boolean(st.isBuffering),
+        isPaused,
+      });
+    }
+
+    _trackPosTracker = nextSnap;
+  }
+
   window.addEventListener(
     "keydown",
     (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || e.target?.isContentEditable) return;
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
 
-      const isNext = e.key === "MediaTrackNext" || (!e.shiftKey && e.key === "F9");
-      const isPrev = e.key === "MediaTrackPrevious" || (!e.shiftKey && e.key === "F7");
-      if (!isNext && !isPrev) return;
-      scheduleSkipRecoveryIfStuck(isNext ? 1 : -1, `key:${e.key}`);
+      // Let intentional scrubbing on a focused slider or Shift+Arrow seeking work normally
+      const onSlider = Boolean(e.target?.closest?.('[role="slider"], [data-testid="playback-progressbar"], .playback-bar'));
+      if ((onSlider || e.shiftKey) && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+        _lastIntentionalSeekKeyAt = Date.now();
+        return;
+      }
+
+      const isMediaNext = e.key === "MediaTrackNext" || (!e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && e.key === "F9");
+      const isMediaPrev = e.key === "MediaTrackPrevious" || (!e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && e.key === "F7");
+      const isShortcutNext = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "ArrowRight";
+      const isShortcutPrev = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "ArrowLeft";
+      if (!isMediaNext && !isMediaPrev && !isShortcutNext && !isShortcutPrev) return;
+
+      const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+      if (!isCurrentTrackLocal(st)) return;
+
+      const dir = isMediaNext || isShortcutNext ? 1 : -1;
+      const trigger = `key:${e.metaKey ? "Cmd+" : e.ctrlKey ? "Ctrl+" : ""}${e.key}`;
+      e.preventDefault();
+      e.stopPropagation();
+      forceAdvanceLocalTrack(dir, trigger);
+    },
+    true
+  );
+
+  const SEEK_UI_SELECTOR =
+    '[data-testid="playback-progressbar"], [data-testid="progress-bar"], .playback-bar, [role="slider"], [data-testid*="seek"]';
+
+  // Mark intentional pointer scrubbing / seek button clicks so our media-key seek interceptor never interferes
+  document.addEventListener(
+    "pointerup",
+    (e) => {
+      if (e.target?.closest?.(SEEK_UI_SELECTOR)) {
+        _lastPointerSeekAt = Date.now();
+      }
     },
     true
   );
@@ -636,6 +849,10 @@
   document.addEventListener(
     "click",
     (e) => {
+      if (e.target?.closest?.(SEEK_UI_SELECTOR)) {
+        _lastPointerSeekAt = Date.now();
+        return;
+      }
       const btn = e.target?.closest?.(
         '[data-testid="control-button-skip-forward"], [data-testid="control-button-skip-back"]'
       );
@@ -650,9 +867,13 @@
   document.addEventListener(
     "pointerdown",
     (e) => {
+      if (e.target?.closest?.(SEEK_UI_SELECTOR)) {
+        _lastPointerSeekAt = Date.now();
+        return;
+      }
       if (e.button !== 0) return;
       const st = Spicetify.Platform?.PlayerAPI?.getState?.();
-      if (!st?.item?.uri?.startsWith("spotify:local:")) return;
+      if (!isCurrentTrackLocal(st)) return;
       const btns = document.querySelectorAll(
         '[data-testid="control-button-skip-forward"], [data-testid="control-button-skip-back"]'
       );
@@ -736,7 +957,13 @@
     if (uri.startsWith("spotify:local:") || uri.startsWith("spotify:local-file:")) return true;
     if (item.isLocal === true || item.metadata?.is_local === "true" || item.metadata?.local_file_uri) return true;
     const ctxUri = String(st?.context?.uri || "");
-    if (ctxUri === "spotify:local-files" || ctxUri === "spotify:internal:local-files") return true;
+    if (
+      ctxUri === "spotify:local-files" ||
+      ctxUri === "spotify:internal:local-files" ||
+      ctxUri === SPOTIFY_IMPORTED_URI
+    ) {
+      return true;
+    }
     if (Array.isArray(item.artists) && item.artists.length > 0 && item.artists.every((a) => !a?.uri)) return true;
     return false;
   }
@@ -774,26 +1001,103 @@
   }
 
   let _rightArtistTagTimer = null;
-  function syncPlayingLocalClass() {
+  let _lastPlayingUri = null;
+  let _lastPlayingIsLocal = null;
+
+  function syncPlayingLocalClass(force = false) {
     try {
       const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+      const curUri = String(st?.item?.uri || Spicetify.Player?.data?.item?.uri || "");
       const isLocal = isCurrentTrackLocal(st);
+
+      // Avoid scanning the right sidebar DOM on every playback/seek/volume tick
+      if (!force && curUri === _lastPlayingUri && isLocal === _lastPlayingIsLocal) {
+        return;
+      }
+      const wasLocal = _lastPlayingIsLocal;
+      _lastPlayingUri = curUri;
+      _lastPlayingIsLocal = isLocal;
+
       document.documentElement.classList.toggle("lv-playing-local", isLocal);
-      tagRightSidebarLocalArtistNodes(st);
       clearTimeout(_rightArtistTagTimer);
       if (isLocal) {
+        tagRightSidebarLocalArtistNodes(st);
         _rightArtistTagTimer = setTimeout(() => {
           tagRightSidebarLocalArtistNodes(Spicetify.Platform?.PlayerAPI?.getState?.());
         }, 180);
+      } else if (wasLocal !== false) {
+        tagRightSidebarLocalArtistNodes(st);
       }
     } catch {}
   }
 
-  syncPlayingLocalClass();
-  try {
-    Spicetify.Player?.addEventListener?.("songchange", syncPlayingLocalClass);
-    Spicetify.Platform?.PlayerAPI?.getEvents?.()?.addListener?.("update", syncPlayingLocalClass);
-  } catch {}
+  let _boundSpPlayer = false;
+  let _boundPlayerApi = false;
+
+  // Retry binding Player & PlayerAPI events cleanly because Spotify Desktop initializes
+  // PlayerAPI asynchronously AFTER Platform.History becomes ready.
+  function bindPlayerListeners() {
+    if (!_boundSpPlayer && typeof Spicetify.Player?.addEventListener === "function") {
+      _boundSpPlayer = true;
+      try {
+        Spicetify.Player.addEventListener("songchange", () => {
+          _trackPosTracker = null;
+          syncPlayingLocalClass(true);
+          const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+          if (st) inspectLocalSeekJump(st);
+        });
+      } catch {}
+    }
+
+    const playerApi = Spicetify.Platform?.PlayerAPI;
+    const pEvents = playerApi?.getEvents?.() || playerApi?._events;
+    if (!_boundPlayerApi && pEvents && typeof pEvents.addListener === "function") {
+      _boundPlayerApi = true;
+      try {
+        syncPlayingLocalClass(true);
+        const initSt = playerApi.getState?.();
+        if (initSt) inspectLocalSeekJump(initSt);
+
+        pEvents.addListener("update", (ev) => {
+          const st = ev?.data || Spicetify.Platform?.PlayerAPI?.getState?.();
+          inspectLocalSeekJump(st);
+          syncPlayingLocalClass(false);
+        });
+        pEvents.addListener("seek", (ev) => {
+          const dir = ev?.data?.direction;
+          if (dir !== "forward" && dir !== "backward") return;
+          const now = Date.now();
+          if (
+            _lvSkipLock ||
+            now - _lastDirectSkipAt < 350 ||
+            now - _lastPointerSeekAt < 1800 ||
+            now - _lastIntentionalSeekKeyAt < 1200
+          ) {
+            return;
+          }
+          const st = Spicetify.Platform?.PlayerAPI?.getState?.();
+          if (!isCurrentTrackLocal(st)) return;
+          _trackPosTracker = null;
+          forceAdvanceLocalTrack(dir === "forward" ? 1 : -1, "player-seek-intercept", {
+            offsetInMs: ev?.data?.offsetInMs,
+          });
+        });
+        pEvents.addListener("action", (ev) => {
+          const act = ev?.data?.action;
+          if (act !== "skipToNext" && act !== "skipToPrevious") return;
+          if (_lvSkipLock || Date.now() - _lastDirectSkipAt < 500) return;
+          scheduleSkipRecoveryIfStuck(act === "skipToNext" ? 1 : -1, `player-action:${act}`);
+        });
+        logSkipDiag({ strategy: "skip-hooks-ready", hasState: Boolean(initSt?.item?.uri) });
+      } catch {}
+    }
+
+    if (!_boundSpPlayer || !_boundPlayerApi) {
+      setTimeout(bindPlayerListeners, 250);
+    }
+  }
+
+  bindPlayerListeners();
 
   let chooserEl = null;
   function closeArtistChooser() {
