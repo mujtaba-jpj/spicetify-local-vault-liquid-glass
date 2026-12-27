@@ -11,6 +11,18 @@
  */
 
 (function appleMusicLiquidGlassPro() {
+  const AM_OS = (() => {
+    const plat = String(
+      (typeof navigator !== "undefined" &&
+        (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent)) ||
+        ""
+    ).toLowerCase();
+    if (plat.includes("win")) return "windows";
+    if (plat.includes("mac")) return "macos";
+    return "linux";
+  })();
+  document.documentElement.dataset.amOs = AM_OS;
+
   const COVER_SELECTOR = "#main-view img, #Desktop_LeftSidebar_Id img, #Desktop_PanelContainer_Id img";
   const COVER_RADII = new Set(["4px", "6px", "8px"]);
   const PREFS_KEY = "am-pro-glass-prefs";
@@ -757,12 +769,35 @@
     box?.classList.add(cls);
   }
 
+  function isWindowsMenuButton(btn) {
+    if (!btn) return false;
+    const label = (btn.getAttribute("aria-label") || btn.title || "").trim().toLowerCase();
+    const tid = (btn.getAttribute("data-testid") || "").toLowerCase();
+    return (
+      tid.includes("menu") ||
+      btn.getAttribute("aria-haspopup") === "menu" ||
+      label === "menu" ||
+      label === "more" ||
+      label === "main menu"
+    );
+  }
+
   function tagHistory() {
     const box =
       document.querySelector("#global-nav-bar .main-globalNav-historyButtons") ||
-      [...document.querySelectorAll(LEFT_SEL)].find(
-        (el) => el.querySelector(":scope > button") && !el.querySelector('form, input, [data-testid="user-widget-link"]')
-      );
+      [...document.querySelectorAll(LEFT_SEL)].find((el) => {
+        if (el.querySelector('form, input, [data-testid="user-widget-link"]')) return false;
+        const directBtns = [...el.querySelectorAll(":scope > button")].filter(
+          (b) => b.id !== "am-scheme-switch" && !isWindowsMenuButton(b)
+        );
+        if (directBtns.length < 2) return false;
+        const hasNavBtn = directBtns.some((b) => {
+          const lbl = (b.getAttribute("aria-label") || "").toLowerCase();
+          const tid = (b.getAttribute("data-testid") || "").toLowerCase();
+          return tid.includes("back") || tid.includes("forward") || lbl.includes("back") || lbl.includes("forward");
+        });
+        return hasNavBtn || directBtns.length === 2;
+      });
     tagOnly("am-history", box);
     return box;
   }
@@ -796,6 +831,7 @@
   function makeButton(id, onclick) {
     const b = document.createElement("button");
     b.id = id;
+    b.style.setProperty("-webkit-app-region", "no-drag");
     b.onclick = onclick;
     return [b, window.Spicetify?.Tippy?.(b, { content: "", ...Spicetify.TippyProps })];
   }
@@ -848,6 +884,7 @@
     dotTip?.hide?.();
     picker = document.createElement("div");
     picker.id = "am-accent-picker";
+    picker.style.setProperty("-webkit-app-region", "no-drag");
 
     const header = document.createElement("div");
     header.className = "am-picker-header";
