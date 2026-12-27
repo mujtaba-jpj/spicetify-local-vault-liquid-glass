@@ -262,6 +262,7 @@ async function testQuickDropKeyboardAndMediaKeySkip() {
   const sandbox = {
     console,
     Date: FakeDate,
+    navigator: { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" },
     URLSearchParams,
     CustomEvent: class CustomEvent {
       constructor(type, init) { this.type = type; this.detail = init?.detail; }
@@ -434,7 +435,188 @@ async function testQuickDropKeyboardAndMediaKeySkip() {
   console.log("PASS: local-vault-quickdrop.js hardware media-key seek intercept, rapid skip, Cmd+Arrow skip, and scrub/podcast safety (7 scenarios verified)");
 }
 
+// ---------------------------------------------------------------------------
+// 5. Verify Unicode normKey, Windows backslash path helpers, and OS label helpers
+// ---------------------------------------------------------------------------
+function testUnicodeNormKeyAndWindowsPaths() {
+  const src = fs.readFileSync(path.join(repoRoot, "spicetify-apps/local-vault/index.js"), "utf8");
+  const startIdx = src.indexOf("function normKey(");
+  const endIdx = src.indexOf("function stripExt(");
+  assert.ok(startIdx > 0 && endIdx > startIdx, "Could not locate normKey/path helpers in index.js");
+
+  const snippet = `${src.slice(startIdx, endIdx)}\nmodule.exports = { normKey, detectClientOs, getOsLabels, normalizePathKey, pathsEqual, pathBasename, pathParentFolder };`;
+  const mod = { exports: {} };
+  vm.runInNewContext(snippet, { module: mod, navigator: { platform: "Win32", userAgent: "Windows NT 10.0" } });
+  const { normKey, detectClientOs, getOsLabels, normalizePathKey, pathsEqual, pathBasename, pathParentFolder } = mod.exports;
+
+  // Unicode folding & non-Latin preservation
+  assert.equal(normKey("Café Del Mar"), "cafedelmar");
+  assert.equal(normKey("Beyoncé — Déjà Vu"), "beyoncedejavu");
+  assert.equal(normKey("東京 — 夜の歌"), "東京夜の歌");
+  assert.equal(normKey("Кино - Группа крови"), "киногруппакрови");
+  assert.equal(normKey("BTS (방탄소년단)"), "bts방탄소년단");
+  assert.equal(normKey("Flashing Lights 2"), "flashinglights2");
+  // Non-Latin combining marks (e.g. Devanagari vowel signs) remain distinct
+  assert.notEqual(normKey("कम"), normKey("काम"));
+
+  // Windows backslash & case-insensitive path matching
+  assert.equal(pathsEqual("C:\\Users\\Alice\\Music\\Local\\", "c:/users/alice/music/local"), true);
+  assert.equal(pathsEqual("C:\\Music\\A", "C:\\Music\\B"), false);
+  assert.equal(pathsEqual("/Users/Alice/Music", "/Users/alice/Music"), false);
+  assert.equal(pathBasename("C:\\Users\\Alice\\Music\\Yandhi"), "Yandhi");
+  assert.equal(pathBasename("C:\\Users\\Alice\\Music\\Yandhi\\"), "Yandhi");
+  assert.equal(pathParentFolder("Yandhi\\01 - Chakras.wav"), "Yandhi");
+  assert.equal(pathParentFolder("Artist/Album/02 Track.mp3"), "Album");
+  assert.equal(normalizePathKey("D:\\Beats\\"), "d:/beats");
+
+  // OS detection & copy
+  assert.equal(detectClientOs("win32"), "windows");
+  assert.equal(detectClientOs("darwin"), "macos");
+  assert.equal(detectClientOs("linux"), "linux");
+  assert.equal(detectClientOs(null), "windows");
+  assert.equal(getOsLabels("windows").revealLabel, "Show in Explorer");
+  assert.equal(getOsLabels("windows").trashNoun, "Recycle Bin");
+  assert.equal(getOsLabels("macos").revealLabel, "Reveal in Finder");
+  assert.equal(getOsLabels("linux").revealLabel, "Show in File Manager");
+  assert.ok(!src.includes("/Users/mujtabaabbas"), "Personal hardcoded macOS path must be removed from index.js");
+
+  console.log("PASS: Unicode normKey, Windows backslash/case path helpers, and OS labels verified");
+}
+
+// ---------------------------------------------------------------------------
+// 6. Verify macOS media-key seek workaround is gated off on Windows/Linux
+// ---------------------------------------------------------------------------
+async function testQuickDropWindowsMediaKeyGating() {
+  const src = fs.readFileSync(path.join(repoRoot, "spicetify-extensions/local-vault-quickdrop.js"), "utf8");
+  const listeners = { update: [], seek: [], action: [], songchange: [], history: [], keydown: [], pointerdown: [], pointerup: [], click: [] };
+  const playCalls = [];
+  const queueItems = [
+    { uri: "spotify:local:Ye:Album:Track+1:180", uid: "u0", provider: null },
+    { uri: "spotify:local:Ye:Album:Track+2:190", uid: "u1", provider: null },
+  ];
+  let nowMs = 1_700_000_000_000;
+  let playerState = {
+    item: { uri: queueItems[0].uri, isLocal: true, duration: { milliseconds: 180000 }, artists: [{ name: "Ye" }] },
+    context: { uri: "spotify:internal:local-files" },
+    positionAsOfTimestamp: 20000,
+    timestamp: nowMs,
+    duration: 180000,
+    isPaused: false,
+    speed: 1,
+    isBuffering: false,
+    nextItems: [],
+    previousItems: [],
+  };
+  const makeClassList = () => {
+    const s = new Set();
+    return { add: (c) => s.add(c), remove: (c) => s.delete(c), contains: (c) => s.has(c), toggle: (c, f) => (f ? s.add(c) : s.delete(c)) };
+  };
+  const noopEl = {
+    style: {},
+    dataset: {},
+    classList: makeClassList(),
+    children: [],
+    setAttribute() {},
+    removeAttribute() {},
+    hasAttribute: () => false,
+    getAttribute: () => "",
+    appendChild() {},
+    addEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }),
+  };
+  const FakeDate = class extends Date {
+    static now() { return nowMs; }
+  };
+  const sandbox = {
+    console,
+    Date: FakeDate,
+    navigator: { platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
+    URLSearchParams,
+    CustomEvent: class CustomEvent { constructor(t, i) { this.type = t; this.detail = i?.detail; } },
+    MutationObserver: class MutationObserver { observe() {} disconnect() {} },
+    setTimeout: (fn) => { if (String(fn).includes("_lvSkipLock = false")) fn(); return 1; },
+    clearTimeout: () => {},
+    fetch: () => Promise.resolve({ ok: true }),
+    document: {
+      documentElement: { classList: makeClassList(), style: { setProperty() {} } },
+      head: { appendChild() {} },
+      body: { appendChild() {} },
+      getElementById: () => null,
+      createElement: () => ({ ...noopEl }),
+      addEventListener(ev, fn) { if (listeners[ev]) listeners[ev].push(fn); },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    window: null,
+    __LV_ACTIVE_QUEUE__: { key: "album:win", items: queueItems, strict: true, ts: nowMs },
+    Spicetify: {
+      showNotification() {},
+      Player: {
+        data: { item: playerState.item },
+        addEventListener(ev, fn) { if (listeners[ev]) listeners[ev].push(fn); },
+      },
+      Platform: {
+        History: { location: { pathname: "/local-vault", search: "" }, listen(fn) { listeners.history.push(fn); }, push() {}, replace() {} },
+        PlayerAPI: {
+          getState: () => playerState,
+          play: async (ctx, origin, opts) => { playCalls.push({ ctx, origin, opts }); },
+          skipToNext: async () => {},
+          skipToPrevious: async () => {},
+          getEvents: () => ({ addListener(ev, fn) { if (listeners[ev]) listeners[ev].push(fn); } }),
+        },
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = (ev, fn) => { if (listeners[ev]) listeners[ev].push(fn); };
+  sandbox.window.dispatchEvent = () => {};
+
+  vm.runInNewContext(src, sandbox, { filename: "local-vault-quickdrop.js" });
+  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+
+  // 1. +10s seek jump on Windows must NOT hijack into track skip
+  nowMs += 1000;
+  playerState = { ...playerState, positionAsOfTimestamp: 31000, timestamp: nowMs };
+  for (const fn of listeners.update) fn({ data: playerState });
+  await flush();
+  assert.equal(playCalls.length, 0, "Windows +10s seek must NOT be hijacked as a track skip");
+
+  // 2. PlayerAPI "seek" event on Windows must NOT hijack into track skip
+  for (const fn of listeners.seek) fn({ data: { direction: "forward", offsetInMs: 10000 } });
+  await flush();
+  assert.equal(playCalls.length, 0, "Windows seek event must NOT be hijacked");
+
+  // 3. Bare F9 / F7 on Windows must NOT hijack into track skip
+  for (const key of ["F9", "F7"]) {
+    for (const fn of listeners.keydown) {
+      fn({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, target: { tagName: "DIV", closest: () => null }, preventDefault() {}, stopPropagation() {} });
+    }
+  }
+  await flush();
+  assert.equal(playCalls.length, 0, "Bare F7/F9 on Windows must NOT be hijacked");
+
+  // 4. MediaTrackNext and Ctrl+ArrowRight MUST still advance tracks on Windows
+  for (const fn of listeners.keydown) {
+    fn({ key: "MediaTrackNext", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, target: { tagName: "DIV", closest: () => null }, preventDefault() {}, stopPropagation() {} });
+  }
+  await flush();
+  assert.equal(playCalls.length, 1, "MediaTrackNext must still advance local tracks on Windows");
+
+  for (const fn of listeners.keydown) {
+    fn({ key: "ArrowRight", metaKey: false, ctrlKey: true, shiftKey: false, altKey: false, target: { tagName: "DIV", closest: () => null }, preventDefault() {}, stopPropagation() {} });
+  }
+  await flush();
+  assert.equal(playCalls.length, 2, "Ctrl+ArrowRight must still advance local tracks on Windows");
+
+  console.log("PASS: local-vault-quickdrop.js Windows/Linux media-key gating verified");
+}
+
 testQuickDropUpdateMemoization();
 testLocalVaultRoutes();
 testThemeMutationPerfGuards();
 await testQuickDropKeyboardAndMediaKeySkip();
+testUnicodeNormKeyAndWindowsPaths();
+await testQuickDropWindowsMediaKeyGating();

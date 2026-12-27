@@ -9,15 +9,15 @@
   --lv-subtext: var(--spice-subtext, rgba(255, 255, 255, 0.62));
   --lv-accent: var(--am-accent, var(--spice-button, #fa2d48));
   --lv-accent-hover: var(--am-accent-hover, var(--spice-button-active, #ff4f68));
-  --lv-on-accent: var(--am-on-accent, var(--spice-on-accent, #ffffff));
+  --lv-on-accent: var(--am-on-accent, var(--spice-on-accent, #000000));
   --lv-accent-soft: var(--am-active-tint, rgba(var(--spice-rgb-button, 250, 45, 72), 0.16));
   --lv-surface: var(--am-raised, rgba(var(--spice-rgb-text, 255, 255, 255), 0.05));
   --lv-surface-hover: var(--am-hover, rgba(var(--spice-rgb-text, 255, 255, 255), 0.095));
   --lv-surface-active: rgba(var(--spice-rgb-text, 255, 255, 255), 0.13);
   --lv-hairline: var(--am-separator, rgba(var(--spice-rgb-text, 255, 255, 255), 0.085));
-  --lv-glass-ctl: var(--am-glass-ctl, rgba(54, 55, 62, 0.52));
-  --lv-glass-ctl-hover: var(--am-glass-ctl-hover, rgba(74, 75, 84, 0.72));
-  --lv-glass-sheet: var(--am-glass-sheet, rgba(40, 41, 46, 0.78));
+  --lv-glass-ctl: var(--am-glass-ctl, color-mix(in srgb, var(--spice-card, #282828) 78%, transparent));
+  --lv-glass-ctl-hover: var(--am-glass-ctl-hover, color-mix(in srgb, var(--spice-card, #282828) 92%, var(--spice-text, #ffffff) 8%));
+  --lv-glass-sheet: var(--am-glass-sheet, color-mix(in srgb, var(--spice-main, #181818) 92%, var(--spice-card, #282828) 8%));
   --lv-glass-edge: var(--am-glass-edge, rgba(var(--spice-rgb-text, 255, 255, 255), 0.13));
   --lv-glass-edge-strong: var(--am-glass-edge-strong, rgba(var(--spice-rgb-text, 255, 255, 255), 0.2));
   --lv-glass-rim: var(--am-rim, inset 0 0.75px 0 rgba(255, 255, 255, 0.22));
@@ -29,7 +29,55 @@
   --lv-warn: #ff9f0a;
   --lv-danger: #ff453a;
   --lv-ease: var(--am-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  --lv-font: var(--am-font, -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif);
+  --lv-font: var(--am-font, -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "SpotifyMixUI", "Segoe UI", "Inter", system-ui, sans-serif);
+}
+
+/* Thin theme-matched scrollbars (prevents chunky white scrollbars on Windows/Linux) */
+.lv-root,
+.lv-modal,
+.lv-diff-list,
+.lv-submenu-list,
+.lv-playlist-entries,
+.lv-art-strip,
+.lv-art-strip-compact {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--spice-rgb-text, 255, 255, 255), 0.24) transparent;
+}
+
+.lv-root ::-webkit-scrollbar,
+.lv-portal ::-webkit-scrollbar,
+.lv-modal::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.lv-root ::-webkit-scrollbar-track,
+.lv-portal ::-webkit-scrollbar-track,
+.lv-modal::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.lv-root ::-webkit-scrollbar-thumb,
+.lv-portal ::-webkit-scrollbar-thumb,
+.lv-modal::-webkit-scrollbar-thumb {
+  background: rgba(var(--spice-rgb-text, 255, 255, 255), 0.22);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.lv-root ::-webkit-scrollbar-thumb:hover,
+.lv-portal ::-webkit-scrollbar-thumb:hover,
+.lv-modal::-webkit-scrollbar-thumb:hover {
+  background: rgba(var(--spice-rgb-text, 255, 255, 255), 0.36);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.lv-root ::-webkit-scrollbar-corner,
+.lv-portal ::-webkit-scrollbar-corner,
+.lv-modal::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .lv-root {
@@ -501,7 +549,7 @@
 
 .lv-btn-primary {
   background: var(--lv-accent);
-  color: var(--spice-on-accent, #ffffff);
+  color: var(--lv-on-accent);
   font-weight: 600;
 }
 
@@ -591,8 +639,8 @@
   content: "";
   width: 8px;
   height: 5px;
-  border-left: 1.8px solid #ffffff;
-  border-bottom: 1.8px solid #ffffff;
+  border-left: 1.8px solid var(--lv-on-accent);
+  border-bottom: 1.8px solid var(--lv-on-accent);
   transform: rotate(-45deg) translateY(-1px);
 }
 
@@ -972,7 +1020,7 @@
   padding: 5px 9px;
   border-radius: 7px;
   background: rgba(0, 0, 0, 0.25);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, Menlo, monospace;
   font-size: 12px;
   user-select: all;
 }
@@ -1332,7 +1380,7 @@
   border-radius: 50%;
   border: 0;
   background: var(--lv-accent);
-  color: #ffffff;
+  color: var(--lv-on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1437,7 +1485,7 @@
   border-radius: 50%;
   border: 0;
   background: var(--lv-accent);
-  color: #ffffff;
+  color: var(--lv-on-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1487,7 +1535,7 @@
 
 .lv-pill.active {
   background: var(--lv-accent);
-  color: var(--spice-on-accent, #ffffff);
+  color: var(--lv-on-accent);
   font-weight: 600;
 }
 
@@ -2118,7 +2166,7 @@
 
 .lv-rank-pill.active .lv-rank-num {
   background: var(--lv-accent);
-  color: #ffffff;
+  color: var(--lv-on-accent);
 }
 
 .lv-art-strip {
@@ -2242,7 +2290,13 @@
 
 .lv-preview-dock audio {
   width: 100%;
-  height: 30px;
+  height: 38px;
+  color-scheme: dark;
+  border-radius: 10px;
+}
+
+html[data-am-mode="light"] .lv-preview-dock audio {
+  color-scheme: light;
 }
 
 /* Empty States */
