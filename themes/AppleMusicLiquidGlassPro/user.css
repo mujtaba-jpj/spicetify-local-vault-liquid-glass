@@ -1514,7 +1514,7 @@ html.am-hide-btn-fullscreen.am-hide-btn-miniplayer [data-testid="now-playing-bar
 }
 
 /* Optional Hover Volume mode (toggled from #am-accent-picker): keep slider at its open width in layout
-   and animate collapse/expand purely on the GPU compositor (translate + clip-path + opacity) with zero
+   and animate collapse/expand purely on the GPU compositor (translate + scaleX + opacity) with zero
    per-frame flexbox reflow while still sliding preceding controls smoothly with no resting gap. */
 html.am-hover-volume [data-testid="now-playing-bar"] {
   --am-vol-open: min(var(--am-vol-w, 74px), var(--am-vol-cap, 160px));
@@ -1542,11 +1542,17 @@ html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:
   pointer-events: auto;
 }
 
-html.am-hover-volume [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-extraControls, .Wd77zsAyau4UGFnxn60b):has([data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H))) > :has(~ [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3)),
+/* Keep :has() flat (Chromium drops nested :has() inside :has()) */
+html.am-hover-volume [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-extraControls, .Wd77zsAyau4UGFnxn60b):has(
+  [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):hover,
+  [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):active,
+  [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3) :focus-visible,
+  [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3) .J12ExuYvYUyfTCXQXD4H
+) > :has(~ [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3)),
 html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) [data-testid="volume-bar-toggle-mute-button"] {
   translate: 0 0;
-  /* 60ms hover intent so sweeping the cursor across the cluster doesn't flash it open */
-  transition: translate 0.26s var(--am-ease) 0.06s;
+  /* 50ms hover intent so sweeping the cursor across the cluster doesn't flash it open */
+  transition: translate 0.24s var(--am-ease) 0.05s;
 }
 
 html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):not([style*="--slider-width: 80px"]):not([style*="--slider-width: 100px"]) > div:has(.progress-bar, [data-testid="progress-bar"]),
@@ -1559,17 +1565,38 @@ html.am-hover-volume [data-testid="now-playing-bar"] :is(.volume-bar__slider-con
   opacity: 0 !important;
   visibility: hidden;
   pointer-events: auto;
-  clip-path: inset(-10px -8px -10px 100%);
-  will-change: clip-path, opacity;
-  transition: clip-path 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s, opacity 0.14s ease 0.3s, visibility 0s linear 0.3s;
+  transform-origin: right center;
+  transform: scaleX(0.55);
+  will-change: transform, opacity;
+  transition: transform 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s, opacity 0.14s ease 0.3s, visibility 0s linear 0.3s;
 }
 
 html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)):not(.DabE0nvIc3U1_SboC5v3):not([style*="--slider-width: 80px"]):not([style*="--slider-width: 100px"]) > div:has(.progress-bar, [data-testid="progress-bar"]),
 html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) :is(.volume-bar__slider-container, .GRePaldGFb3UeyjULrVd, .f6qznX9ZxqApiZY21CjR):not(.XXvketj9of6WScscnAix):not(.BbvskFurY2ErUOMerplg) {
   opacity: 1 !important;
   visibility: visible;
-  clip-path: inset(-10px -8px -10px 0%);
-  transition: clip-path 0.26s var(--am-ease) 0.06s, opacity 0.16s ease 0.06s, visibility 0s linear 0s;
+  transform: scaleX(1);
+  transition: transform 0.24s var(--am-ease) 0.05s, opacity 0.16s ease 0.07s, visibility 0s linear 0s;
+}
+
+/* Keep track/knob/accent timing locked to Hover Volume's open/close cadence so it moves as one piece */
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"] .x-progressBar-progressBarBg > div:first-child {
+  transition: transform 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s, background-color 0.14s ease 0.3s;
+}
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) .x-progressBar-progressBarBg > div:first-child {
+  transition: transform 0.24s var(--am-ease) 0.05s, background-color 0.16s ease 0.05s;
+}
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"] .progress-bar__slider {
+  transition: transform 0.16s cubic-bezier(0.4, 0, 1, 1) 0.3s;
+}
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) .progress-bar__slider {
+  transition: transform 0.18s var(--am-ease) 0.11s;
+}
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"] .x-progressBar-fillColor {
+  transition: background-color 0.14s ease 0.3s;
+}
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) .x-progressBar-fillColor {
+  transition: background-color 0.16s ease 0.07s;
 }
 
 /* Volume slider engaged state: hovering the speaker or the slider, keyboard focus, or dragging
