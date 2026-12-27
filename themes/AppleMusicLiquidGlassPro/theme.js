@@ -481,19 +481,32 @@
     }
   }
 
+  function isTransientUiNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    const id = node.id || "";
+    if (id === "lv-nav-tooltip" || id === "am-accent-picker" || id.startsWith("tippy-")) return true;
+    if (
+      node.matches?.(
+        '[role="tooltip"], [data-tippy-root], .tippy-box, [data-floating-ui-portal], [data-encore-id="tooltip"], [data-testid="now-playing-bar"]'
+      )
+    ) {
+      return true;
+    }
+    return Boolean(
+      node.closest?.(
+        '[data-testid="now-playing-bar"], [role="tooltip"], [data-tippy-root], .tippy-box, [data-floating-ui-portal], [data-encore-id="tooltip"], #am-accent-picker, .lv-eq'
+      )
+    );
+  }
+
   new MutationObserver((mutations) => {
     let needsCoverTag = false;
     let needsViewSync = false;
     for (const m of mutations) {
       const t = m.target;
-      if (
-        t?.id === "lv-nav-tooltip" ||
-        t?.closest?.('[data-testid="playback-position"], [data-testid="playback-duration"], .lv-eq')
-      ) {
-        continue;
-      }
+      if (isTransientUiNode(t)) continue;
       for (const n of m.addedNodes) {
-        if (n.nodeType === 1) {
+        if (n.nodeType === 1 && !isTransientUiNode(n)) {
           needsViewSync = true;
           if (n.tagName === "IMG" || n.querySelector?.("img")) needsCoverTag = true;
           break;
@@ -501,7 +514,7 @@
       }
       if (!needsViewSync) {
         for (const n of m.removedNodes) {
-          if (n.nodeType === 1) {
+          if (n.nodeType === 1 && !isTransientUiNode(n)) {
             needsViewSync = true;
             break;
           }
@@ -516,12 +529,17 @@
     if (needsViewSync) queueViews();
   }).observe(document.body, { childList: true, subtree: true });
 
-  // ONLY watch style attribute for topBar fade — NEVER watch class on document.body (causes sync mutation storms!)
-  new MutationObserver((mutations) => {
+  // Scope topBar style observation to #main-view so slider pointermove / playback ticks never wake it
+  const topBarStyleObs = new MutationObserver((mutations) => {
     for (const m of mutations) {
       if (m.target.classList?.contains("main-topBar-background")) syncTopBar(m.target);
     }
-  }).observe(document.body, { attributes: true, attributeFilter: ["style"], subtree: true });
+  });
+  (function bindTopBarStyleObs() {
+    const mv = document.getElementById("main-view");
+    if (!mv) return setTimeout(bindTopBarStyleObs, 400);
+    topBarStyleObs.observe(mv, { attributes: true, attributeFilter: ["style"], subtree: true });
+  })();
 
   document.addEventListener("load", (e) => {
     if (e.target?.tagName === "IMG" && e.target.closest?.('[role="dialog"], .GenericModal')) {
@@ -602,36 +620,8 @@
     onRoute(history.location);
   })();
 
-  // ---------------------------------------------------------------------------
-  // 2. Interactive Liquid Glass Specular Pointer Tracking (GPU-light, rAF)
-  // ---------------------------------------------------------------------------
-  const SPECULAR_TARGETS =
-    '[data-testid="now-playing-bar"] > div:not(.encore-bright-accent-set):not(div + div), ' +
-    "#global-nav-bar .am-history, #global-nav-bar .am-actions, #am-accent-picker";
-
-  let ptrFrame = 0;
-  let lastPtrEvent = null;
-  document.addEventListener(
-    "pointermove",
-    (e) => {
-      lastPtrEvent = e;
-      if (ptrFrame) return;
-      ptrFrame = requestAnimationFrame(() => {
-        ptrFrame = 0;
-        const ev = lastPtrEvent;
-        if (!ev) return;
-        const target = ev.target?.closest?.(SPECULAR_TARGETS);
-        if (!target) return;
-        const rect = target.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
-        const x = (((ev.clientX - rect.left) / rect.width) * 100).toFixed(1) + "%";
-        const y = (((ev.clientY - rect.top) / rect.height) * 100).toFixed(1) + "%";
-        target.style.setProperty("--am-mx", x);
-        target.style.setProperty("--am-my", y);
-      });
-    },
-    { passive: true }
-  );
+  // Specular sheen is kept static in CSS: mutating --am-mx/--am-my on pointermove forced
+  // full-capsule style recalc and backdrop-filter repaints on every mouse move.
 
   // Glass preferences are initialized near the top of the file before flagViews() runs.
 
@@ -1058,7 +1048,7 @@
   addEventListener("blur", closePicker);
 
   let placing = false;
-  new MutationObserver(() => {
+  const navBarObs = new MutationObserver(() => {
     const lost = !switcher?.isConnected || !dot?.isConnected;
     const untagged = !document.querySelector("#global-nav-bar .am-actions") || !document.querySelector("#global-nav-bar .am-history");
     if ((lost || untagged) && !placing) {
@@ -1068,7 +1058,13 @@
         placeButtons();
       }, 60);
     }
-  }).observe(document.body, { childList: true, subtree: true });
+  });
+  (function bindNavBarObs() {
+    const nav = document.getElementById("global-nav-bar");
+    if (!nav) return setTimeout(bindNavBarObs, 400);
+    navBarObs.observe(nav, { childList: true, subtree: true });
+    placeButtons();
+  })();
 
   tagCovers();
   queueViews();

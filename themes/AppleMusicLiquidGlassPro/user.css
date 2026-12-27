@@ -50,10 +50,9 @@
   --am-rim-soft:
     inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
 
-  /* Subtle pointer-reactive specular sweep */
+  /* Clean top specular highlight (static so glass surfaces never repaint on pointermove) */
   --am-sheen:
-    radial-gradient(260px circle at var(--am-mx, 30%) var(--am-my, 0%), rgba(255, 255, 255, 0.10), transparent 60%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.01) 42%, transparent 100%);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.015) 44%, transparent 100%);
 
   --am-shadow-capsule: 0 18px 48px rgba(0, 0, 0, 0.50), 0 2px 10px rgba(0, 0, 0, 0.28);
   --am-shadow-ctl: 0 6px 20px rgba(0, 0, 0, 0.26), 0 1px 3px rgba(0, 0, 0, 0.18);
@@ -107,8 +106,7 @@ html[data-am-mode="light"] {
     inset 0 1px 0 rgba(255, 255, 255, 0.80);
 
   --am-sheen:
-    radial-gradient(260px circle at var(--am-mx, 30%) var(--am-my, 0%), rgba(255, 255, 255, 0.65), transparent 60%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.06) 44%, transparent 100%);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.48) 0%, rgba(255, 255, 255, 0.07) 44%, transparent 100%);
 
   --am-shadow-capsule: 0 14px 38px rgba(17, 17, 28, 0.12), 0 2px 10px rgba(17, 17, 28, 0.06);
   --am-shadow-ctl: 0 4px 16px rgba(17, 17, 28, 0.07), 0 1px 3px rgba(17, 17, 28, 0.05);
@@ -1212,21 +1210,40 @@ input:checked ~ .x-toggle-indicatorWrapper {
 
 /* The Floating Liquid Glass Pill Capsule (compact, balanced vertical breathing room) */
 [data-testid="now-playing-bar"] > div:not(.encore-bright-accent-set):not(div + div) {
+  position: relative !important;
+  isolation: isolate;
   box-sizing: border-box !important;
   width: 100% !important;
   min-width: 0 !important;
   height: auto !important;
   min-height: 60px !important;
   padding: 9px 16px !important;
-  background-color: var(--am-glass-capsule) !important;
-  background-image: var(--am-sheen) !important;
-  -webkit-backdrop-filter: var(--am-blur-lens) !important;
-  backdrop-filter: var(--am-blur-lens) !important;
-  border: 1px solid var(--am-glass-edge-strong) !important;
+  background: transparent !important;
+  border: 0 !important;
   border-radius: var(--am-radius-xl) !important;
-  box-shadow: var(--am-rim), var(--am-shadow-capsule) !important;
-  transition: background-color 0.24s var(--am-ease), border-color 0.24s var(--am-ease), box-shadow 0.24s var(--am-ease);
+  box-shadow: var(--am-shadow-capsule) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition: box-shadow 0.24s var(--am-ease);
   overflow: hidden;
+}
+
+/* Isolate glass blur on its own static pseudo-layer so interactive control animations never re-rasterize it */
+[data-testid="now-playing-bar"] > div:not(.encore-bright-accent-set):not(div + div)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  box-sizing: border-box;
+  border-radius: inherit;
+  background-color: var(--am-glass-capsule);
+  background-image: var(--am-sheen);
+  -webkit-backdrop-filter: var(--am-blur-lens);
+  backdrop-filter: var(--am-blur-lens);
+  border: 1px solid var(--am-glass-edge-strong);
+  box-shadow: var(--am-rim);
+  transition: background-color 0.24s var(--am-ease), border-color 0.24s var(--am-ease);
 }
 
 /* Strictly symmetric 3-column grid (1fr | center | 1fr): Play/Pause stays dead-center
@@ -1496,31 +1513,63 @@ html.am-hide-btn-fullscreen.am-hide-btn-miniplayer [data-testid="now-playing-bar
   transition: width 0.24s var(--am-ease), flex-basis 0.24s var(--am-ease);
 }
 
-/* Optional Hover Volume mode (toggled from #am-accent-picker): tuck slider away until hovering/focusing/dragging */
-html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):not([style*="--slider-width: 80px"]):not([style*="--slider-width: 100px"]) > div:has(.progress-bar, [data-testid="progress-bar"]),
-html.am-hover-volume [data-testid="now-playing-bar"] :is(.volume-bar__slider-container, .GRePaldGFb3UeyjULrVd, .f6qznX9ZxqApiZY21CjR):not(.XXvketj9of6WScscnAix):not(.BbvskFurY2ErUOMerplg) {
-  flex: 0 0 0px !important;
-  width: 0px !important;
-  min-width: 0px !important;
-  opacity: 0 !important;
-  overflow: hidden !important;
-  pointer-events: none !important;
-  margin-inline-start: 0 !important;
-  /* 300ms grace before closing so brief drift off the slider doesn't drop it */
-  transition: width 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s, flex-basis 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s, opacity 0.14s ease 0.3s, margin-inline-start 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s;
+/* Optional Hover Volume mode (toggled from #am-accent-picker): keep slider at its open width in layout
+   and animate collapse/expand purely on the GPU compositor (translate + clip-path + opacity) with zero
+   per-frame flexbox reflow while still sliding preceding controls smoothly with no resting gap. */
+html.am-hover-volume [data-testid="now-playing-bar"] {
+  --am-vol-open: min(var(--am-vol-w, 74px), var(--am-vol-cap, 160px));
+  --am-vol-shift: calc(var(--am-vol-open) + 4px);
 }
 
-html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within, :active):not(.DabE0nvIc3U1_SboC5v3):not([style*="--slider-width: 80px"]):not([style*="--slider-width: 100px"]) > div:has(.progress-bar, [data-testid="progress-bar"]),
-html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within, :active) :is(.volume-bar__slider-container, .GRePaldGFb3UeyjULrVd, .f6qznX9ZxqApiZY21CjR):not(.XXvketj9of6WScscnAix):not(.BbvskFurY2ErUOMerplg) {
-  flex: 0 0 min(var(--am-vol-w, 74px), var(--am-vol-cap, 160px)) !important;
-  width: min(var(--am-vol-w, 74px), var(--am-vol-cap, 160px)) !important;
-  min-width: 0 !important;
-  opacity: 1 !important;
-  overflow: visible !important;
-  pointer-events: auto !important;
-  margin-inline-start: 4px !important;
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3) {
+  gap: 4px !important;
+  pointer-events: none;
+}
+
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) {
+  pointer-events: auto;
+}
+
+html.am-hover-volume [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-extraControls, .Wd77zsAyau4UGFnxn60b) > :has(~ [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3)),
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3) [data-testid="volume-bar-toggle-mute-button"] {
+  translate: var(--am-vol-shift) 0;
+  will-change: translate;
+  /* 300ms grace before closing so brief drift off the slider doesn't drop it */
+  transition: translate 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s;
+}
+
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3) [data-testid="volume-bar-toggle-mute-button"] {
+  pointer-events: auto;
+}
+
+html.am-hover-volume [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-extraControls, .Wd77zsAyau4UGFnxn60b):has([data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H))) > :has(~ [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3)),
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) [data-testid="volume-bar-toggle-mute-button"] {
+  translate: 0 0;
   /* 60ms hover intent so sweeping the cursor across the cluster doesn't flash it open */
-  transition: width 0.26s var(--am-ease) 0.06s, flex-basis 0.26s var(--am-ease) 0.06s, opacity 0.16s ease 0.06s, margin-inline-start 0.26s var(--am-ease) 0.06s;
+  transition: translate 0.26s var(--am-ease) 0.06s;
+}
+
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):not([style*="--slider-width: 80px"]):not([style*="--slider-width: 100px"]) > div:has(.progress-bar, [data-testid="progress-bar"]),
+html.am-hover-volume [data-testid="now-playing-bar"] :is(.volume-bar__slider-container, .GRePaldGFb3UeyjULrVd, .f6qznX9ZxqApiZY21CjR):not(.XXvketj9of6WScscnAix):not(.BbvskFurY2ErUOMerplg) {
+  flex: 0 0 var(--am-vol-open) !important;
+  width: var(--am-vol-open) !important;
+  min-width: 0 !important;
+  margin-inline-start: 0 !important;
+  overflow: visible !important;
+  opacity: 0 !important;
+  visibility: hidden;
+  pointer-events: auto;
+  clip-path: inset(-10px -8px -10px 100%);
+  will-change: clip-path, opacity;
+  transition: clip-path 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s, opacity 0.14s ease 0.3s, visibility 0s linear 0.3s;
+}
+
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)):not(.DabE0nvIc3U1_SboC5v3):not([style*="--slider-width: 80px"]):not([style*="--slider-width: 100px"]) > div:has(.progress-bar, [data-testid="progress-bar"]),
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) :is(.volume-bar__slider-container, .GRePaldGFb3UeyjULrVd, .f6qznX9ZxqApiZY21CjR):not(.XXvketj9of6WScscnAix):not(.BbvskFurY2ErUOMerplg) {
+  opacity: 1 !important;
+  visibility: visible;
+  clip-path: inset(-10px -8px -10px 0%);
+  transition: clip-path 0.26s var(--am-ease) 0.06s, opacity 0.16s ease 0.06s, visibility 0s linear 0s;
 }
 
 /* Volume slider engaged state: hovering the speaker or the slider, keyboard focus, or dragging
@@ -1540,7 +1589,7 @@ html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:
   will-change: transform;
 }
 
-[data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within) .x-progressBar-progressBarBg > div:first-child {
+[data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) .x-progressBar-progressBarBg > div:first-child {
   transform: scaleY(0.8571);
 }
 
@@ -1558,9 +1607,10 @@ html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:
   display: flex !important;
   transform: translateY(-50%) scale(0);
   transition: transform 0.18s var(--am-ease);
+  will-change: transform, left;
 }
 
-[data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within) .progress-bar__slider {
+[data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) .progress-bar__slider {
   transform: translateY(-50%) scale(1);
 }
 
@@ -1614,7 +1664,7 @@ html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:
 }
 
 .playback-progressbar:hover .x-progressBar-fillColor,
-[data-testid="volume-bar"]:is(:hover, :focus-within) .x-progressBar-fillColor {
+[data-testid="volume-bar"]:is(:hover, :active, :has(:focus-visible), :has(.J12ExuYvYUyfTCXQXD4H)) .x-progressBar-fillColor {
   background-color: var(--am-accent) !important;
 }
 
@@ -2699,5 +2749,10 @@ img[src*="equaliser-green"] {
   [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):not([style*="--slider-width: 80px"]):not([style*="--slider-width: 100px"]) > div:has(.progress-bar, [data-testid="progress-bar"]),
   [data-testid="now-playing-bar"] :is(.volume-bar__slider-container, .GRePaldGFb3UeyjULrVd, .f6qznX9ZxqApiZY21CjR):not(.XXvketj9of6WScscnAix):not(.BbvskFurY2ErUOMerplg) {
     display: none !important;
+  }
+
+  html.am-hover-volume [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-extraControls, .Wd77zsAyau4UGFnxn60b) > :has(~ [data-testid="volume-bar"]),
+  html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar-toggle-mute-button"] {
+    translate: 0 0 !important;
   }
 }
