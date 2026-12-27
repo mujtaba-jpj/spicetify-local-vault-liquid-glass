@@ -24,12 +24,15 @@
       "glassmorphism",
       "frosted",
       "blur",
-      "macos"
+      "macos",
+      "windows",
+      "linux",
+      "cross-platform"
     ]
   },
   {
     "name": "Local Vault",
-    "description": "macOS local music manager, link downloader (YouTube, SoundCloud, Bandcamp), automatic AI metadata & cover art tagger, native WAV artwork embedding, and Spotify Cloud Import integration.",
+    "description": "Cross-platform (Windows, macOS & Linux) local music manager, link downloader (YouTube, SoundCloud, Bandcamp), automatic AI metadata & cover art tagger, native WAV artwork embedding, and Spotify Cloud Import integration.",
     "preview": "images/local-vault-dark.png",
     "readme": "README.md",
     "authors": [
@@ -44,7 +47,10 @@
       "metadata",
       "ai",
       "library",
-      "macos"
+      "macos",
+      "windows",
+      "linux",
+      "cross-platform"
     ]
   }
 ]
