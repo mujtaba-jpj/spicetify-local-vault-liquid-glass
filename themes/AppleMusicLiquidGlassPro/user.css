@@ -211,12 +211,17 @@ body,
   border-bottom: 0;
 }
 
-/* Windows Light Mode: keep white native Minimize/Maximize/Close caption glyphs legible */
+/* Keep the original 16px horizontal padding on macOS/Linux while preserving Spotify's native Windows titlebar insets */
+html:not([data-am-os="windows"]) #global-nav-bar {
+  padding-inline: 16px;
+}
+
+/* Windows Light Mode: keep white native Minimize/Maximize/Close caption glyphs legible (RTL-safe) */
 html[data-am-mode="light"][data-am-os="windows"] #global-nav-bar::before {
   content: "";
   position: absolute;
   top: 6px;
-  right: 8px;
+  inset-inline-end: 8px;
   width: 138px;
   height: 32px;
   border-radius: 999px;
@@ -2389,7 +2394,8 @@ img[src*="equaliser-green"] {
    ========================================================================== */
 
 @media (prefers-reduced-transparency: reduce) {
-  :root {
+  :root,
+  html[data-am-clarity] {
     --am-blur: none;
     --am-blur-lens: none;
     --am-blur-sheet: none;
@@ -2403,7 +2409,8 @@ img[src*="equaliser-green"] {
     --am-sheen: none;
   }
 
-  html[data-am-mode="light"] {
+  html[data-am-mode="light"],
+  html[data-am-mode="light"][data-am-clarity] {
     --am-glass-capsule: #ffffff;
     --am-glass-ctl: #ededf2;
     --am-glass-ctl-hover: #e2e2ea;
