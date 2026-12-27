@@ -121,7 +121,8 @@ class TestCrossPlatformInstallers(unittest.TestCase):
         self.assertIn("backup apply", install_ps1)
         self.assertIn("local-vault-companion*server.py*", revert_ps1)
         self.assertIn("AppleMusicLiquidGlassPro", revert_ps1)
-        self.assertIn("""current_theme '""' color_scheme '""'""", revert_ps1)
+        self.assertIn("PSVersionTable.PSVersion", revert_ps1)
+        self.assertIn("current_theme $emptyVal color_scheme $emptyVal", revert_ps1)
 
 
 if __name__ == "__main__":

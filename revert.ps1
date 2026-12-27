@@ -103,8 +103,9 @@ if (Test-Path -LiteralPath $BackupFile) {
     & $SpicetifyBin config extensions local-vault-quickdrop.js-
     $curTheme = (& $SpicetifyBin config current_theme 2>$null | Out-String).Trim()
     if ($curTheme -eq "AppleMusicLiquidGlassPro") {
-        # PowerShell 5.1 drops empty "" arguments when calling native binaries; pass '""' explicitly
-        & $SpicetifyBin config current_theme '""' color_scheme '""'
+        # Windows PowerShell 5.1 / PS <7.3 drops bare "" args for native executables; PS 7.3+ passes "" natively
+        $emptyVal = if ($PSVersionTable.PSVersion.Major -lt 7 -or ($PSVersionTable.PSVersion.Major -eq 7 -and $PSVersionTable.PSVersion.Minor -lt 3)) { '""' } else { "" }
+        & $SpicetifyBin config current_theme $emptyVal color_scheme $emptyVal
     }
     $ErrorActionPreference = $prevEap
 }
