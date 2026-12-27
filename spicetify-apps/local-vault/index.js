@@ -51,9 +51,79 @@
 
   function normKey(str) {
     return String(str || "")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .normalize("NFKC")
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "")
+      .replace(/[^\p{L}\p{N}]+/gu, "")
       .trim();
+  }
+
+  function detectClientOs(healthPlatform = null) {
+    const p = String(healthPlatform || "").toLowerCase();
+    if (p === "win32" || p.startsWith("win")) return "windows";
+    if (p === "darwin" || p.includes("mac")) return "macos";
+    if (p.startsWith("linux")) return "linux";
+    const nav =
+      (typeof navigator !== "undefined" &&
+        (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent)) ||
+      "";
+    const low = String(nav).toLowerCase();
+    if (low.includes("win")) return "windows";
+    if (low.includes("mac")) return "macos";
+    return "linux";
+  }
+
+  function getOsLabels(hostOs) {
+    if (hostOs === "windows") {
+      return {
+        revealLabel: "Show in Explorer",
+        trashNoun: "Recycle Bin",
+        trashShort: "Recycle Bin",
+        offlineCmd: "python local-vault-companion\\server.py",
+        pathSep: "\\",
+      };
+    }
+    if (hostOs === "macos") {
+      return {
+        revealLabel: "Reveal in Finder",
+        trashNoun: "Trash",
+        trashShort: "Trash",
+        offlineCmd: "bash local-vault-companion/run.sh",
+        pathSep: "/",
+      };
+    }
+    return {
+      revealLabel: "Show in File Manager",
+      trashNoun: "Trash",
+      trashShort: "Trash",
+      offlineCmd: "systemctl --user start spicetify-local-vault || bash local-vault-companion/run.sh",
+      pathSep: "/",
+    };
+  }
+
+  function normalizePathKey(p) {
+    let s = String(p || "").trim().replace(/\\/g, "/");
+    if (s.length > 1) s = s.replace(/\/+$/, "");
+    if (/^[a-zA-Z]:\//.test(s) || s.startsWith("//")) {
+      return s.toLowerCase();
+    }
+    return s;
+  }
+
+  function pathsEqual(a, b) {
+    if (!a || !b) return false;
+    return normalizePathKey(a) === normalizePathKey(b);
+  }
+
+  function pathBasename(p) {
+    const parts = String(p || "").split(/[\\/]+/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : String(p || "");
+  }
+
+  function pathParentFolder(relPath) {
+    const parts = String(relPath || "").split(/[\\/]+/).filter(Boolean);
+    return parts.length >= 2 ? parts[parts.length - 2] : "";
   }
 
   function stripExt(filename) {
@@ -872,6 +942,26 @@
       errors.push("synced-local-files did not activate playback");
     } catch (err) {
       errors.push(`synced-local-files: ${err?.message || err}`);
+    }
+
+    // Strategy 4: Final Spicetify.Player.playUri fallback
+    if (typeof Spicetify.Player?.playUri === "function") {
+      try {
+        await Spicetify.Player.playUri(spItem.uri);
+        if (await waitForPlaybackActive(targetUris, prevState.timestamp)) {
+          reportPlaybackDiag({
+            strategy: "player-playUri-fallback",
+            ok: true,
+            uri: spItem.uri,
+            totalSpotify: allSpotifyItems.length,
+            ...collectPlaybackRestrictions(playerApi),
+          });
+          return true;
+        }
+        errors.push("player-playUri-fallback did not activate playback");
+      } catch (err) {
+        errors.push(`player-playUri-fallback: ${err?.message || err}`);
+      }
     }
 
     reportPlaybackDiag({ strategy: "all-failed", ok: false, uri: spItem.uri, source: spItem.source, errors });
@@ -1871,6 +1961,7 @@
     state,
     spotifyIndex,
     nowPlaying,
+    osLabels,
     onClose,
     onPlay,
     onQueue,
@@ -2105,7 +2196,7 @@
               },
             },
             h(Icon, { name: "folder", size: 14 }),
-            "Reveal in Finder"
+            osLabels?.revealLabel || "Show in File Manager"
           ),
         h("div", { className: "lv-menu-sep" }),
         h(
@@ -2118,7 +2209,9 @@
             },
           },
           h(Icon, { name: "trash", size: 14 }),
-          isMulti ? `Move ${tracks.length} to Trash` : "Move to Trash"
+          isMulti
+            ? `Move ${tracks.length} to ${osLabels?.trashNoun || "Trash"}`
+            : `Move to ${osLabels?.trashNoun || "Trash"}`
         )
       ),
       showPlaylists &&
@@ -3756,7 +3849,7 @@
   // ---------------------------------------------------------------------------
   // Settings Modal (Folders, Formats, AI Provider & Connection Test)
   // ---------------------------------------------------------------------------
-  function SettingsModal({ config, onClose, onSaved }) {
+  function SettingsModal({ config, osLabels, onClose, onSaved }) {
     const React = getReact();
     const h = React.createElement;
 
@@ -3820,7 +3913,7 @@
         });
         if (res.path) {
           setDownloadDir(res.path);
-          if (!watchedDirs.includes(res.path)) setWatchedDirs([res.path, ...watchedDirs]);
+          if (!watchedDirs.some((d) => pathsEqual(d, res.path))) setWatchedDirs([res.path, ...watchedDirs]);
         }
       } catch (err) {
         notify(err.message, true);
@@ -3833,7 +3926,7 @@
           method: "POST",
           body: JSON.stringify({ prompt: "Add a local music folder to watch" }),
         });
-        if (res.path && !watchedDirs.includes(res.path)) setWatchedDirs([...watchedDirs, res.path]);
+        if (res.path && !watchedDirs.some((d) => pathsEqual(d, res.path))) setWatchedDirs([...watchedDirs, res.path]);
       } catch (err) {
         notify(err.message, true);
       }
@@ -3892,7 +3985,9 @@
     }
 
     async function handleOrganizeAll() {
-      if (!confirm(`Organize all indexed tracks into "${downloadDir}/<Artist>/<Album>/<Track>"?`)) return;
+      const sep = osLabels?.pathSep || "/";
+      const cleanBase = String(downloadDir || "").replace(/[\\/]+$/, "");
+      if (!confirm(`Organize all indexed tracks into "${cleanBase}${sep}<Artist>${sep}<Album>${sep}<Track>"?`)) return;
       setBusy(true);
       try {
         const res = await api("/api/tracks/organize", {
@@ -3922,7 +4017,7 @@
       { value: "groq", label: "Groq — Llama 3.3 70B (Free API Key)" },
       { value: "openrouter", label: "OpenRouter — Free Open-Source Models" },
       { value: "gemini", label: "Google Gemini — AI Studio Free Tier" },
-      { value: "ollama", label: "Ollama — 100% Local on Mac (No Key)" },
+      { value: "ollama", label: "Ollama — 100% Local (No Key)" },
       { value: "none", label: "Rules + MusicBrainz + iTunes Only" },
     ];
 
@@ -3986,7 +4081,7 @@
                   },
                   h("span", { className: "lv-truncate" }, dir),
                   watchedDirs.length > 1 &&
-                    h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost lv-btn-danger", onClick: () => setWatchedDirs(watchedDirs.filter((d) => d !== dir)) }, "Remove")
+                    h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost lv-btn-danger", onClick: () => setWatchedDirs(watchedDirs.filter((d) => !pathsEqual(d, dir))) }, "Remove")
                 )
               )
             )
@@ -4563,6 +4658,8 @@
     const [mergeModalState, setMergeModalState] = React.useState(null); // { prefillSource }
     const [artistPhotoModal, setArtistPhotoModal] = React.useState(null); // artistName string
     const [showSettings, setShowSettings] = React.useState(false);
+    const [hostOs, setHostOs] = React.useState(() => detectClientOs());
+    const osLabels = React.useMemo(() => getOsLabels(hostOs), [hostOs]);
     const [previewTrack, setPreviewTrack] = React.useState(null);
     const previewContextRef = React.useRef([]);
     const [scanning, setScanning] = React.useState(false);
@@ -4732,17 +4829,19 @@
       }
     }, []);
 
-    // Parallel initial boot: config + downloads + library + Spotify index all fetched together
+    // Parallel initial boot: config + downloads + library + Spotify index + optional health OS all fetched together
     const checkConnection = React.useCallback(async () => {
       try {
-        const [cRes, dRes, libRes, spItems] = await Promise.all([
+        const [cRes, dRes, libRes, spItems, hRes] = await Promise.all([
           api("/api/config"),
           api("/api/downloads"),
           api("/api/library"),
           loadSpotifyLocalIndex(),
+          api("/api/health").catch(() => null),
         ]);
         const nextJobs = dRes.jobs || [];
         prevDoneRef.current = nextJobs.filter((j) => j.status === "completed").length;
+        if (hRes?.platform) setHostOs(detectClientOs(hRes.platform));
         setOnline(true);
         setConfig(cRes.config);
         setSelectedFormat(cRes.config?.default_format || "best_spotify");
@@ -5179,9 +5278,7 @@
       setImportAi((prev) => ({ ...prev, status: "running", userHint: hintText }));
       try {
         const drafts = items.slice(0, 25).map((it) => {
-          const rel = String(it.rel_path || "");
-          const parts = rel.split("/").filter(Boolean);
-          const folder = parts.length >= 2 ? parts[parts.length - 2] : "";
+          const folder = pathParentFolder(it.rel_path);
           return {
             id: it.stage_id,
             filename: it.original_filename || it.filename || "",
@@ -5699,16 +5796,17 @@
     async function handleDeleteTracks(tracksList) {
       const list = Array.isArray(tracksList) ? tracksList : [tracksList];
       if (!list.length) return;
+      const trashNoun = osLabels.trashNoun;
       const msg =
         list.length === 1
-          ? `Move "${list[0].title}" to Trash?`
-          : `Move ${plural(list.length, "track")} to Trash?`;
+          ? `Move "${list[0].title}" to ${trashNoun}?`
+          : `Move ${plural(list.length, "track")} to ${trashNoun}?`;
       if (!confirm(msg)) return;
       try {
         for (const t of list) {
           await api(`/api/tracks/${encodeURIComponent(t.id)}`, { method: "DELETE" });
         }
-        notify(`Moved ${plural(list.length, "track")} to Trash`);
+        notify(`Moved ${plural(list.length, "track")} to ${trashNoun}`);
         const delSet = new Set(list.map((t) => t.id));
         setSelectedTrackIds((ids) => ids.filter((id) => !delSet.has(id)));
         refreshLibrary(false);
@@ -6135,7 +6233,7 @@
         list = list.filter((t) => ["flac", "wav", "aiff", "aif"].includes(t.ext));
       } else if (trackFilter.startsWith("folder:")) {
         const f = trackFilter.slice(7);
-        list = list.filter((t) => t.folder === f);
+        list = list.filter((t) => pathsEqual(t.folder, f));
       }
 
       if (queryLower) {
@@ -7479,7 +7577,7 @@
                     artist.name !== "Unknown Artist" && { key: "photo", label: "Change Artist Photo", icon: "image", onClick: () => setArtistPhotoModal(artist.name) },
                     { key: "merge", label: "Merge Into…", icon: "merge", onClick: () => setMergeModalState({ prefillSource: artist.name }) },
                     { type: "sep" },
-                    { key: "trash", label: "Move All to Trash", icon: "trash", danger: true, onClick: () => handleDeleteTracks(artistTracks) },
+                    { key: "trash", label: `Move All to ${osLabels.trashNoun}`, icon: "trash", danger: true, onClick: () => handleDeleteTracks(artistTracks) },
                   ],
                 })
               )
@@ -7618,7 +7716,7 @@
                 ),
               h("button", { className: "lv-btn lv-btn-sm", onClick: () => setEditingTracks({ mode: "batch", tracks: selectedObjects }) }, h(Icon, { name: "edit", size: 13 }), "Edit Tags"),
               h("button", { className: "lv-btn lv-btn-sm lv-btn-primary", onClick: () => setAiModalState({ tracks: selectedObjects, mode: "selected" }) }, h(Icon, { name: "sparkles", size: 13 }), "AI Clean"),
-              h("button", { className: "lv-btn lv-btn-sm lv-btn-danger", onClick: () => handleDeleteTracks(selectedObjects) }, h(Icon, { name: "trash", size: 13 }), "Trash"),
+              h("button", { className: "lv-btn lv-btn-sm lv-btn-danger", onClick: () => handleDeleteTracks(selectedObjects) }, h(Icon, { name: "trash", size: 13 }), osLabels.trashShort),
               h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost", onClick: () => { setSelectedTrackIds([]); setSelectMode(false); } }, "Done")
             )
           ),
@@ -7684,7 +7782,7 @@
       lossless: `Lossless (${stats.lossless_count || 0})`,
     };
     const activeFilterLabel = trackFilter.startsWith("folder:")
-      ? trackFilter.slice(7).split("/").pop()
+      ? pathBasename(trackFilter.slice(7))
       : filterLabelMap[trackFilter] || "";
 
     const tracksPlaying = isCollectionPlaying(filteredTracks, "tracks-view") && nowPlaying.isPlaying;
@@ -7800,7 +7898,7 @@
             "div",
             null,
             h("div", { style: { fontWeight: 600, fontSize: 14 } }, "Companion service is offline"),
-            h("code", { className: "lv-code" }, 'bash "/Users/mujtabaabbas/Claude Code/Spicetify/local-vault-companion/run.sh"')
+            h("code", { className: "lv-code" }, osLabels.offlineCmd)
           ),
           h("button", { className: "lv-btn lv-btn-primary lv-btn-sm", onClick: checkConnection }, "Retry")
         ),
@@ -7936,7 +8034,7 @@
                 "button",
                 { className: "lv-btn lv-btn-sm lv-btn-danger", onClick: handleTrashRedundantDuplicates },
                 h(Icon, { name: "trash", size: 13 }),
-                `Trash ${stats.redundant_duplicate_count}`
+                `${hostOs === "windows" ? "Remove" : "Trash"} ${stats.redundant_duplicate_count}`
               ),
 
             tab === "tracks" &&
@@ -8156,6 +8254,7 @@
         state: contextMenu,
         spotifyIndex,
         nowPlaying,
+        osLabels,
         onClose: () => setContextMenu(null),
         onPlay: handlePlayTrack,
         onQueue: handleQueueTracks,
@@ -8215,6 +8314,7 @@
       showSettings &&
         h(SettingsModal, {
           config,
+          osLabels,
           onClose: () => setShowSettings(false),
           onSaved: (nextCfg) => {
             setConfig(nextCfg);

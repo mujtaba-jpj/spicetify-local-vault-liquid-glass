@@ -11,6 +11,14 @@
     return;
   }
 
+  const IS_MACOS = /mac/i.test(
+    String(
+      (typeof navigator !== "undefined" &&
+        (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent)) ||
+        ""
+    )
+  );
+
   const ICON_SVG =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex-shrink:0;pointer-events:none;">' +
     '<path d="M12 3v12"></path>' +
@@ -70,7 +78,7 @@
       "  justify-content: center !important;",
       "  padding: 5px 10px !important;",
       "  margin: 0 !important;",
-      "  font-family: var(--am-font, -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif) !important;",
+      "  font-family: var(--am-font, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SpotifyMixUI', 'Segoe UI', system-ui, sans-serif) !important;",
       "  font-size: 12px !important;",
       "  font-weight: 500 !important;",
       "  line-height: 1.3 !important;",
@@ -138,7 +146,7 @@
       "  border: 1px solid var(--am-glass-edge-strong, rgba(128, 128, 128, 0.24)) !important;",
       "  box-shadow: var(--am-rim, none), 0 14px 36px rgba(0, 0, 0, 0.28) !important;",
       "  color: var(--spice-text, currentColor) !important;",
-      "  font-family: var(--am-font, -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif) !important;",
+      "  font-family: var(--am-font, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SpotifyMixUI', 'Segoe UI', system-ui, sans-serif) !important;",
       "  display: flex;",
       "  flex-direction: column;",
       "  gap: 2px;",
@@ -457,7 +465,7 @@
       "box-shadow:inset 0 1px 0 rgba(255,255,255,0.35), 0 24px 60px rgba(0,0,0,0.45)",
       "color:#fff",
       "pointer-events:none",
-      "font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display',system-ui,sans-serif",
+      "font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','SpotifyMixUI','Segoe UI',system-ui,sans-serif",
       "transition:opacity 0.18s ease",
     ].join(";");
     overlay.innerHTML =
@@ -493,6 +501,13 @@
     e.preventDefault();
   });
 
+  function hideDropOverlay() {
+    dragDepth = 0;
+    if (overlay) {
+      overlay.style.display = "none";
+    }
+  }
+
   window.addEventListener("dragleave", () => {
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0 && overlay) {
@@ -500,9 +515,16 @@
     }
   });
 
+  window.addEventListener("dragend", hideDropOverlay);
+  window.addEventListener("blur", hideDropOverlay);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && overlay && overlay.style.display !== "none") {
+      hideDropOverlay();
+    }
+  });
+
   window.addEventListener("drop", (e) => {
-    dragDepth = 0;
-    if (overlay) overlay.style.display = "none";
+    hideDropOverlay();
     if (e.target?.closest?.(".lv-dropzone")) return;
     const dropped =
       e.dataTransfer?.getData("text/uri-list") ||
@@ -701,7 +723,9 @@
 
   // Detect unsolicited ~5s/10s/15s seek jumps caused by macOS hardware media keys (▶▶ / ◀◀ via MPRemoteCommandCenter)
   // or Spotify episode/local fallback when pressing keyboard next/previous on a local file.
+  // Gated strictly to macOS so Windows/Linux seeking is never hijacked.
   function inspectLocalSeekJump(st) {
+    if (!IS_MACOS) return;
     if (!st?.item?.uri) {
       _trackPosTracker = null;
       return;
@@ -813,8 +837,12 @@
         return;
       }
 
-      const isMediaNext = e.key === "MediaTrackNext" || (!e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && e.key === "F9");
-      const isMediaPrev = e.key === "MediaTrackPrevious" || (!e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && e.key === "F7");
+      const isMediaNext =
+        e.key === "MediaTrackNext" ||
+        (IS_MACOS && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && e.key === "F9");
+      const isMediaPrev =
+        e.key === "MediaTrackPrevious" ||
+        (IS_MACOS && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && e.key === "F7");
       const isShortcutNext = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "ArrowRight";
       const isShortcutPrev = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "ArrowLeft";
       if (!isMediaNext && !isMediaPrev && !isShortcutNext && !isShortcutPrev) return;
@@ -1064,6 +1092,7 @@
           syncPlayingLocalClass(false);
         });
         pEvents.addListener("seek", (ev) => {
+          if (!IS_MACOS) return;
           const dir = ev?.data?.direction;
           if (dir !== "forward" && dir !== "backward") return;
           const now = Date.now();
