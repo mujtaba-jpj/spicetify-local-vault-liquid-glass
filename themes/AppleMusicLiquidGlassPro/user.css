@@ -1569,13 +1569,6 @@ html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:
   transform: scale(0.88);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  [data-testid="now-playing-bar"] [data-testid="volume-bar"],
-  [data-testid="now-playing-bar"] [data-testid="volume-bar"] * {
-    transition-duration: 0.01ms !important;
-    transition-delay: 0s !important;
-  }
-}
 
 [data-testid="now-playing-bar"] .playback-bar,
 [data-testid="now-playing-bar"] .DSUa8XQQdkK79aqNQWKv {
