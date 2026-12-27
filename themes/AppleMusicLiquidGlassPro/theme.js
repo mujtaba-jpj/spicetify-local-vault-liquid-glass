@@ -11,6 +11,18 @@
  */
 
 (function appleMusicLiquidGlassPro() {
+  const AM_OS = (() => {
+    const plat = String(
+      (typeof navigator !== "undefined" &&
+        (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent)) ||
+        ""
+    ).toLowerCase();
+    if (plat.includes("win")) return "windows";
+    if (plat.includes("mac")) return "macos";
+    return "linux";
+  })();
+  document.documentElement.dataset.amOs = AM_OS;
+
   const COVER_SELECTOR = "#main-view img, #Desktop_LeftSidebar_Id img, #Desktop_PanelContainer_Id img";
   const COVER_RADII = new Set(["4px", "6px", "8px"]);
   const PREFS_KEY = "am-pro-glass-prefs";
@@ -37,23 +49,24 @@
       return {
         clarity: ["liquid", "frosted", "clear"].includes(saved.clarity) ? saved.clarity : "liquid",
         aura: saved.aura !== false,
+        hoverVolume: saved.hoverVolume === true,
         playerButtons: normalizePlayerButtons(saved.playerButtons),
       };
     } catch {
-      return { clarity: "liquid", aura: true, playerButtons: normalizePlayerButtons(null) };
+      return { clarity: "liquid", aura: true, hoverVolume: false, playerButtons: normalizePlayerButtons(null) };
     }
   }
 
   // [maxWidth, centerWidth, volumeWidth, rightGap] indexed by visible extra button count (0..5).
-  // Keeps the 3-column grid (1fr | center | 1fr) strictly centered while widening the volume
-  // slider and tightening the capsule when buttons are hidden so both sides stay balanced.
+  // Keeps the 3-column grid (1fr | center | 1fr) strictly centered while tightening the capsule
+  // proportionally when buttons are hidden without over-stretching the volume slider.
   const PLAYER_LAYOUTS = [
-    [696, 260, 148, 0],
-    [716, 264, 126, 2],
-    [740, 268, 106, 2],
-    [768, 272, 90, 2],
-    [796, 276, 74, 0],
-    [828, 276, 66, 0],
+    [624, 260, 96, 0],
+    [660, 264, 92, 2],
+    [698, 268, 86, 2],
+    [738, 272, 82, 2],
+    [784, 276, 74, 0],
+    [818, 276, 66, 0],
   ];
 
   let glassPrefs = loadGlassPrefs();
@@ -65,6 +78,7 @@
     const html = document.documentElement;
     html.dataset.amClarity = glassPrefs.clarity;
     html.dataset.amAura = glassPrefs.aura ? "on" : "off";
+    html.classList.toggle("am-hover-volume", Boolean(glassPrefs.hoverVolume));
     let visibleExtra = 0;
     for (const item of PLAYER_BUTTON_ITEMS) {
       const enabled = Boolean(glassPrefs.playerButtons[item.key]);
@@ -110,11 +124,13 @@
     const isHome = document.documentElement.classList.contains("am-home") || Boolean(main.querySelector('[data-testid="home-ads-container"]'));
 
     if (firstChip) {
+      const chipVisible = firstChip.getBoundingClientRect().height > 12;
       let el = firstChip.parentElement;
       for (let depth = 0; el && el !== mainView && depth < 9; depth++, el = el.parentElement) {
         const cs = getComputedStyle(el);
         if (cs.position === "sticky") {
-          if (!el.classList.contains("am-chips-sticky")) el.classList.add("am-chips-sticky");
+          const hasVisibleBar = chipVisible && el.getBoundingClientRect().height >= 28;
+          el.classList.toggle("am-chips-sticky", hasVisibleBar);
           for (const child of el.children) {
             if (child.tagName === "DIV" && !child.contains(firstChip) && !child.classList.contains("am-clear-bg")) {
               child.classList.add("am-clear-bg");
@@ -234,6 +250,7 @@
     const artistMain = mainView?.querySelector("main") || null;
     const isArtistRoute = pathname.startsWith("/artist/") || Boolean(document.querySelector('[data-testid="artist-page"]'));
     let heroUrl = "";
+    let hasBeforeBanner = false;
     if (isArtistRoute) {
       const beforeNode = document.querySelector(".before-scroll-node");
       if (beforeNode) {
@@ -246,10 +263,12 @@
           const extracted = match && (match[1] || match[2] || match[3]);
           if (extracted) {
             heroUrl = extracted;
+            hasBeforeBanner = true;
             break;
           }
           if (el.tagName === "IMG" && el.src && !el.src.includes("equaliser")) {
             heroUrl = el.src;
+            hasBeforeBanner = true;
             break;
           }
         }
@@ -260,6 +279,7 @@
       }
     }
     const hasHeroBanner = Boolean(isArtistRoute && heroUrl && glassPrefs.aura);
+    root.toggle("am-artist-has-banner", Boolean(isArtistRoute && hasBeforeBanner));
     root.toggle("am-hero-banner", hasHeroBanner);
     root.toggle("am-artist-immersive", hasHeroBanner);
     if (hasHeroBanner) {
@@ -461,19 +481,32 @@
     }
   }
 
+  function isTransientUiNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    const id = node.id || "";
+    if (id === "lv-nav-tooltip" || id === "am-accent-picker" || id.startsWith("tippy-")) return true;
+    if (
+      node.matches?.(
+        '[role="tooltip"], [data-tippy-root], .tippy-box, [data-floating-ui-portal], [data-encore-id="tooltip"], [data-testid="now-playing-bar"]'
+      )
+    ) {
+      return true;
+    }
+    return Boolean(
+      node.closest?.(
+        '[data-testid="now-playing-bar"], [role="tooltip"], [data-tippy-root], .tippy-box, [data-floating-ui-portal], [data-encore-id="tooltip"], #am-accent-picker, .lv-eq'
+      )
+    );
+  }
+
   new MutationObserver((mutations) => {
     let needsCoverTag = false;
     let needsViewSync = false;
     for (const m of mutations) {
       const t = m.target;
-      if (
-        t?.id === "lv-nav-tooltip" ||
-        t?.closest?.('[data-testid="playback-position"], [data-testid="playback-duration"], .lv-eq')
-      ) {
-        continue;
-      }
+      if (isTransientUiNode(t)) continue;
       for (const n of m.addedNodes) {
-        if (n.nodeType === 1) {
+        if (n.nodeType === 1 && !isTransientUiNode(n)) {
           needsViewSync = true;
           if (n.tagName === "IMG" || n.querySelector?.("img")) needsCoverTag = true;
           break;
@@ -481,7 +514,7 @@
       }
       if (!needsViewSync) {
         for (const n of m.removedNodes) {
-          if (n.nodeType === 1) {
+          if (n.nodeType === 1 && !isTransientUiNode(n)) {
             needsViewSync = true;
             break;
           }
@@ -496,12 +529,17 @@
     if (needsViewSync) queueViews();
   }).observe(document.body, { childList: true, subtree: true });
 
-  // ONLY watch style attribute for topBar fade — NEVER watch class on document.body (causes sync mutation storms!)
-  new MutationObserver((mutations) => {
+  // Scope topBar style observation to #main-view so slider pointermove / playback ticks never wake it
+  const topBarStyleObs = new MutationObserver((mutations) => {
     for (const m of mutations) {
       if (m.target.classList?.contains("main-topBar-background")) syncTopBar(m.target);
     }
-  }).observe(document.body, { attributes: true, attributeFilter: ["style"], subtree: true });
+  });
+  (function bindTopBarStyleObs() {
+    const mv = document.getElementById("main-view");
+    if (!mv) return setTimeout(bindTopBarStyleObs, 400);
+    topBarStyleObs.observe(mv, { attributes: true, attributeFilter: ["style"], subtree: true });
+  })();
 
   document.addEventListener("load", (e) => {
     if (e.target?.tagName === "IMG" && e.target.closest?.('[role="dialog"], .GenericModal')) {
@@ -510,20 +548,35 @@
   }, true);
 
   let alignSet = new Set();
+  const scrollHideTimers = new WeakMap();
   document.addEventListener(
     "scroll",
     (event) => {
-      if (event.target.matches?.(SCROLLERS)) {
+      const target = event.target;
+      const host = target?.closest?.("[data-overlayscrollbars]");
+      if (host) {
+        if (!host.classList.contains("am-scrolling")) host.classList.add("am-scrolling");
+        const prev = scrollHideTimers.get(host);
+        if (prev) clearTimeout(prev);
+        scrollHideTimers.set(
+          host,
+          setTimeout(() => {
+            host.classList.remove("am-scrolling");
+            scrollHideTimers.delete(host);
+          }, 900)
+        );
+      }
+      if (target?.matches?.(SCROLLERS)) {
         if (!alignSet.size) {
           requestAnimationFrame(() => {
             alignSet.forEach((s) => alignEnd(s, false));
             alignSet = new Set();
           });
         }
-        alignSet.add(event.target);
+        alignSet.add(target);
       }
-      if (event.target.matches?.(".main-view-container__scroll-node > [data-overlayscrollbars-viewport]")) {
-        const st = event.target.scrollTop;
+      if (target?.matches?.(".main-view-container__scroll-node > [data-overlayscrollbars-viewport]")) {
+        const st = target.scrollTop;
         const scrolled = st > 160;
         document.documentElement.classList.toggle("am-main-scrolled", scrolled);
         const topBar = document.querySelector("#main-view .main-topBar-container");
@@ -531,8 +584,8 @@
           topBar.style.setProperty("--am-tb", scrolled ? "1" : String(Math.max(0, Math.min(1, (st - 100) / 80))));
         }
       }
-      if (event.target.matches?.("#Desktop_PanelContainer_Id [data-overlayscrollbars-viewport]")) {
-        document.documentElement.classList.toggle("am-panel-scrolled", event.target.scrollTop > 0);
+      if (target?.matches?.("#Desktop_PanelContainer_Id [data-overlayscrollbars-viewport]")) {
+        document.documentElement.classList.toggle("am-panel-scrolled", target.scrollTop > 0);
       }
     },
     { capture: true, passive: true }
@@ -567,36 +620,8 @@
     onRoute(history.location);
   })();
 
-  // ---------------------------------------------------------------------------
-  // 2. Interactive Liquid Glass Specular Pointer Tracking (GPU-light, rAF)
-  // ---------------------------------------------------------------------------
-  const SPECULAR_TARGETS =
-    '[data-testid="now-playing-bar"] > div:not(.encore-bright-accent-set):not(div + div), ' +
-    "#global-nav-bar .am-history, #global-nav-bar .am-actions, #am-accent-picker";
-
-  let ptrFrame = 0;
-  let lastPtrEvent = null;
-  document.addEventListener(
-    "pointermove",
-    (e) => {
-      lastPtrEvent = e;
-      if (ptrFrame) return;
-      ptrFrame = requestAnimationFrame(() => {
-        ptrFrame = 0;
-        const ev = lastPtrEvent;
-        if (!ev) return;
-        const target = ev.target?.closest?.(SPECULAR_TARGETS);
-        if (!target) return;
-        const rect = target.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
-        const x = (((ev.clientX - rect.left) / rect.width) * 100).toFixed(1) + "%";
-        const y = (((ev.clientY - rect.top) / rect.height) * 100).toFixed(1) + "%";
-        target.style.setProperty("--am-mx", x);
-        target.style.setProperty("--am-my", y);
-      });
-    },
-    { passive: true }
-  );
+  // Specular sheen is kept static in CSS: mutating --am-mx/--am-my on pointermove forced
+  // full-capsule style recalc and backdrop-filter repaints on every mouse move.
 
   // Glass preferences are initialized near the top of the file before flagViews() runs.
 
@@ -757,12 +782,35 @@
     box?.classList.add(cls);
   }
 
+  function isWindowsMenuButton(btn) {
+    if (!btn) return false;
+    const label = (btn.getAttribute("aria-label") || btn.title || "").trim().toLowerCase();
+    const tid = (btn.getAttribute("data-testid") || "").toLowerCase();
+    return (
+      tid.includes("menu") ||
+      btn.getAttribute("aria-haspopup") === "menu" ||
+      label === "menu" ||
+      label === "more" ||
+      label === "main menu"
+    );
+  }
+
   function tagHistory() {
     const box =
       document.querySelector("#global-nav-bar .main-globalNav-historyButtons") ||
-      [...document.querySelectorAll(LEFT_SEL)].find(
-        (el) => el.querySelector(":scope > button") && !el.querySelector('form, input, [data-testid="user-widget-link"]')
-      );
+      [...document.querySelectorAll(LEFT_SEL)].find((el) => {
+        if (el.querySelector('form, input, [data-testid="user-widget-link"]')) return false;
+        const directBtns = [...el.querySelectorAll(":scope > button")].filter(
+          (b) => b.id !== "am-scheme-switch" && !isWindowsMenuButton(b)
+        );
+        if (directBtns.length < 2) return false;
+        const hasNavBtn = directBtns.some((b) => {
+          const lbl = (b.getAttribute("aria-label") || "").toLowerCase();
+          const tid = (b.getAttribute("data-testid") || "").toLowerCase();
+          return tid.includes("back") || tid.includes("forward") || lbl.includes("back") || lbl.includes("forward");
+        });
+        return hasNavBtn || directBtns.length === 2;
+      });
     tagOnly("am-history", box);
     return box;
   }
@@ -796,6 +844,7 @@
   function makeButton(id, onclick) {
     const b = document.createElement("button");
     b.id = id;
+    b.style.setProperty("-webkit-app-region", "no-drag");
     b.onclick = onclick;
     return [b, window.Spicetify?.Tippy?.(b, { content: "", ...Spicetify.TippyProps })];
   }
@@ -848,6 +897,7 @@
     dotTip?.hide?.();
     picker = document.createElement("div");
     picker.id = "am-accent-picker";
+    picker.style.setProperty("-webkit-app-region", "no-drag");
 
     const header = document.createElement("div");
     header.className = "am-picker-header";
@@ -942,6 +992,22 @@
       };
       btnGroup.append(row);
     }
+
+    const hoverVolRow = document.createElement("button");
+    hoverVolRow.type = "button";
+    hoverVolRow.className = "am-picker-toggle" + (glassPrefs.hoverVolume ? " active" : "");
+    hoverVolRow.setAttribute("role", "switch");
+    hoverVolRow.setAttribute("aria-checked", String(glassPrefs.hoverVolume));
+    hoverVolRow.innerHTML = `<span>Hover Volume</span><span class="am-switch-pill"><span></span></span>`;
+    hoverVolRow.onclick = (e) => {
+      e.stopPropagation();
+      const nextVal = !glassPrefs.hoverVolume;
+      applyGlassPrefs({ hoverVolume: nextVal });
+      hoverVolRow.classList.toggle("active", nextVal);
+      hoverVolRow.setAttribute("aria-checked", String(nextVal));
+    };
+    btnGroup.append(hoverVolRow);
+
     picker.append(btnGroup);
 
     document.body.append(picker);
@@ -982,7 +1048,7 @@
   addEventListener("blur", closePicker);
 
   let placing = false;
-  new MutationObserver(() => {
+  const navBarObs = new MutationObserver(() => {
     const lost = !switcher?.isConnected || !dot?.isConnected;
     const untagged = !document.querySelector("#global-nav-bar .am-actions") || !document.querySelector("#global-nav-bar .am-history");
     if ((lost || untagged) && !placing) {
@@ -992,7 +1058,13 @@
         placeButtons();
       }, 60);
     }
-  }).observe(document.body, { childList: true, subtree: true });
+  });
+  (function bindNavBarObs() {
+    const nav = document.getElementById("global-nav-bar");
+    if (!nav) return setTimeout(bindNavBarObs, 400);
+    navBarObs.observe(nav, { childList: true, subtree: true });
+    placeButtons();
+  })();
 
   tagCovers();
   queueViews();
