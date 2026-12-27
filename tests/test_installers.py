@@ -33,8 +33,13 @@ class TestCrossPlatformInstallers(unittest.TestCase):
         self.assertIn("[Unit]", content)
         self.assertIn("[Service]", content)
         self.assertIn("[Install]", content)
-        self.assertIn("__RUN_SCRIPT__", content)
+        self.assertIn('ExecStart=/usr/bin/env bash "__RUN_SCRIPT__"', content)
         self.assertIn("WantedBy=default.target", content)
+
+    def test_gitattributes_enforces_shell_lf(self) -> None:
+        ga = (REPO_ROOT / ".gitattributes").read_text(encoding="utf-8")
+        self.assertIn("*.sh text eol=lf", ga)
+        self.assertIn("*.ps1 text eol=crlf", ga)
 
     def test_unix_scripts_structure_and_bash_syntax(self) -> None:
         install_sh = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
@@ -48,6 +53,7 @@ class TestCrossPlatformInstallers(unittest.TestCase):
         self.assertIn("spicetify-local-vault.service.template", install_sh)
         self.assertIn("--vault-only", install_sh)
         self.assertIn("--theme-only", install_sh)
+        self.assertIn("sleep 0.6", install_sh)
         self.assertIn("Artist Hero Gradient", install_sh)
         self.assertNotIn("Ambient Album Aura", install_sh)
 
@@ -111,9 +117,11 @@ class TestCrossPlatformInstallers(unittest.TestCase):
         self.assertIn("New-Item -ItemType Junction", install_ps1)
         self.assertIn("Register-ScheduledTask", install_ps1)
         self.assertIn("pythonw.exe", install_ps1)
+        self.assertIn("-Encoding Unicode", install_ps1)
         self.assertIn("backup apply", install_ps1)
         self.assertIn("local-vault-companion*server.py*", revert_ps1)
         self.assertIn("AppleMusicLiquidGlassPro", revert_ps1)
+        self.assertIn("""current_theme '""' color_scheme '""'""", revert_ps1)
 
 
 if __name__ == "__main__":

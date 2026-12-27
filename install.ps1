@@ -116,7 +116,14 @@ function Find-PythonExecutables {
         $pyRoot = Join-Path $env:LOCALAPPDATA "Programs\Python"
         if (Test-Path $pyRoot) {
             $found = Get-ChildItem -Path $pyRoot -Filter "python.exe" -Recurse -Depth 2 -ErrorAction SilentlyContinue |
-                Sort-Object FullName -Descending | Select-Object -First 1
+                Sort-Object {
+                    $dirName = Split-Path -Leaf (Split-Path -Parent $_.FullName)
+                    if ($dirName -match '^Python(\d)(\d+)$') {
+                        ([int]$Matches[1] * 1000) + [int]$Matches[2]
+                    } else {
+                        0
+                    }
+                } -Descending | Select-Object -First 1
             if ($found) { $pyExe = $found.FullName }
         }
     }
@@ -163,17 +170,9 @@ function Install-VaultItem {
             New-Item -ItemType Junction -Path $Destination -Target $Source | Out-Null
             Write-Host "    Linked (junction): $Destination -> $Source"
         } else {
-            $srcRoot = [System.IO.Path]::GetPathRoot($Source)
-            $dstRoot = [System.IO.Path]::GetPathRoot($Destination)
-            if ($srcRoot -ieq $dstRoot) {
-                try {
-                    New-Item -ItemType HardLink -Path $Destination -Target $Source | Out-Null
-                    Write-Host "    Linked (hardlink): $Destination -> $Source"
-                    return
-                } catch {}
-            }
+            # Copy single files rather than hardlinking so git pull / atomic editor saves never desync them
             Copy-Item -LiteralPath $Source -Destination $Destination -Force
-            Write-Host "    Copied (cross-drive file): $Destination"
+            Write-Host "    Copied (extension file): $Destination"
         }
     } else {
         if ($IsDirectory) {
@@ -289,15 +288,22 @@ if ($InstallThemeFiles) {
 
 # 6. Configure Spicetify
 Write-Host "==> Configuring Spicetify..."
+$prevEapCfg = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 if ($InstallVault) {
     & $SpicetifyBin config custom_apps local-vault
+    if ($LASTEXITCODE -ne 0) { Write-Warning "spicetify config custom_apps returned $LASTEXITCODE" }
     & $SpicetifyBin config extensions local-vault-quickdrop.js
+    if ($LASTEXITCODE -ne 0) { Write-Warning "spicetify config extensions returned $LASTEXITCODE" }
 }
 
 if ($ApplyTheme) {
     & $SpicetifyBin config current_theme AppleMusicLiquidGlassPro color_scheme Dark
+    if ($LASTEXITCODE -ne 0) { Write-Warning "spicetify config current_theme returned $LASTEXITCODE" }
     & $SpicetifyBin config inject_css 1 inject_theme_js 1 replace_colors 1 overwrite_assets 1
+    if ($LASTEXITCODE -ne 0) { Write-Warning "spicetify config theme flags returned $LASTEXITCODE" }
 }
+$ErrorActionPreference = $prevEapCfg
 
 # 7. Install Windows per-user background service (Scheduled Task -> Startup VBS fallback)
 if ($InstallAgent) {
@@ -327,7 +333,7 @@ if ($InstallAgent) {
             $vbsPath = Join-Path $startupDir "SpicetifyLocalVaultCompanion.vbs"
             $escapedCmd = ('"' + $PythonW + '" "' + $ServerPy + '" --log-dir "' + $LogDir + '"').Replace('"', '""')
             $vbsContent = "Set WshShell = CreateObject(`"WScript.Shell`")`r`nWshShell.Run `"$escapedCmd`", 0, False`r`n"
-            Set-Content -LiteralPath $vbsPath -Value $vbsContent -Encoding ASCII
+            Set-Content -LiteralPath $vbsPath -Value $vbsContent -Encoding Unicode
             Write-Host "    Created Startup launcher: $vbsPath"
         }
 
@@ -354,7 +360,7 @@ if ($applyExit -ne 0) {
 $ErrorActionPreference = $prevEap
 
 if ($applyExit -ne 0) {
-    Write-Error "Spicetify apply failed with exit code $applyExit."
+    Write-Host "Error: Spicetify apply failed with exit code $applyExit." -ForegroundColor Red
     exit $applyExit
 }
 

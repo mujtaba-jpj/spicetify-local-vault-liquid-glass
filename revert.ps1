@@ -103,13 +103,23 @@ if (Test-Path -LiteralPath $BackupFile) {
     & $SpicetifyBin config extensions local-vault-quickdrop.js-
     $curTheme = (& $SpicetifyBin config current_theme 2>$null | Out-String).Trim()
     if ($curTheme -eq "AppleMusicLiquidGlassPro") {
-        & $SpicetifyBin config current_theme "" color_scheme ""
+        # PowerShell 5.1 drops empty "" arguments when calling native binaries; pass '""' explicitly
+        & $SpicetifyBin config current_theme '""' color_scheme '""'
     }
     $ErrorActionPreference = $prevEap
 }
 
 Write-Host "==> Re-applying your original Spicetify setup..."
+$prevEapApply = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 & $SpicetifyBin apply
+$applyExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEapApply
+
+if ($applyExit -ne 0) {
+    Write-Host "Error: Spicetify apply failed with exit code $applyExit." -ForegroundColor Red
+    exit $applyExit
+}
 
 Write-Host ""
 Write-Host "Reverted! Your original Spicetify theme, apps, and extensions are back exactly as before." -ForegroundColor Green

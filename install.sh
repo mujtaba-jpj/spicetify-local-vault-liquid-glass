@@ -150,22 +150,34 @@ if [[ "$INSTALL_AGENT" -eq 1 ]]; then
   mkdir -p "$LOG_DIR"
   chmod +x "${ROOT_DIR}/local-vault-companion/run.sh" "${ROOT_DIR}/local-vault-companion/server.py"
 
+  escape_sed() {
+    printf '%s' "$1" | sed -e 's/[\\|&]/\\&/g'
+  }
+
+  RUN_SCRIPT_PATH="${ROOT_DIR}/local-vault-companion/run.sh"
+  RUN_SCRIPT_SED="$(escape_sed "$RUN_SCRIPT_PATH")"
+  LOG_DIR_SED="$(escape_sed "$LOG_DIR")"
+
   if [[ "$OS_NAME" == "Darwin" ]]; then
     echo "==> Installing macOS LaunchAgent for Local Vault Companion..."
     mkdir -p "$LAUNCH_AGENTS_DIR"
     sed \
-      -e "s|__RUN_SCRIPT__|${ROOT_DIR}/local-vault-companion/run.sh|g" \
-      -e "s|__LOG_DIR__|${LOG_DIR}|g" \
+      -e "s|__RUN_SCRIPT__|${RUN_SCRIPT_SED}|g" \
+      -e "s|__LOG_DIR__|${LOG_DIR_SED}|g" \
       "${ROOT_DIR}/local-vault-companion/com.spicetify.localvault.plist.template" > "$PLIST_DEST"
 
     launchctl bootout "gui/$(id -u)" "$PLIST_DEST" 2>/dev/null || launchctl unload "$PLIST_DEST" 2>/dev/null || true
+    sleep 0.6
     launchctl bootstrap "gui/$(id -u)" "$PLIST_DEST" 2>/dev/null || launchctl load -w "$PLIST_DEST"
     echo "    Companion background service loaded (http://127.0.0.1:48721)"
   elif [[ "$OS_NAME" == "Linux" ]]; then
     echo "==> Installing Linux systemd user service for Local Vault Companion..."
     mkdir -p "$SYSTEMD_USER_DIR"
+    # Escape % as %% for systemd specifier safety, and double quotes/backslashes for ExecStart
+    RUN_SCRIPT_SYSTEMD="$(printf '%s' "$RUN_SCRIPT_PATH" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g')"
+    RUN_SCRIPT_SYSTEMD_SED="$(escape_sed "$RUN_SCRIPT_SYSTEMD")"
     sed \
-      -e "s|__RUN_SCRIPT__|${ROOT_DIR}/local-vault-companion/run.sh|g" \
+      -e "s|__RUN_SCRIPT__|${RUN_SCRIPT_SYSTEMD_SED}|g" \
       "${ROOT_DIR}/local-vault-companion/spicetify-local-vault.service.template" > "$SYSTEMD_UNIT_DEST"
 
     if command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload 2>/dev/null; then
