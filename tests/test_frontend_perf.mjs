@@ -456,6 +456,8 @@ function testUnicodeNormKeyAndWindowsPaths() {
   assert.equal(normKey("Кино - Группа крови"), "киногруппакрови");
   assert.equal(normKey("BTS (방탄소년단)"), "bts방탄소년단");
   assert.equal(normKey("Flashing Lights 2"), "flashinglights2");
+  // Non-Latin combining marks (e.g. Devanagari vowel signs) remain distinct
+  assert.notEqual(normKey("कम"), normKey("काम"));
 
   // Windows backslash & case-insensitive path matching
   assert.equal(pathsEqual("C:\\Users\\Alice\\Music\\Local\\", "c:/users/alice/music/local"), true);

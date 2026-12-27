@@ -55,7 +55,7 @@
       .replace(/[\u0300-\u036f]/g, "")
       .normalize("NFKC")
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, "")
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, "")
       .trim();
   }
 
@@ -80,7 +80,7 @@
         revealLabel: "Show in Explorer",
         trashNoun: "Recycle Bin",
         trashShort: "Recycle Bin",
-        offlineCmd: "python local-vault-companion\\server.py",
+        offlineCmd: "schtasks /Run /TN SpicetifyLocalVaultCompanion",
         pathSep: "\\",
       };
     }
