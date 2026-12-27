@@ -1506,19 +1506,75 @@ html.am-hover-volume [data-testid="now-playing-bar"] :is(.volume-bar__slider-con
   overflow: hidden !important;
   pointer-events: none !important;
   margin-inline-start: 0 !important;
-  transition: width 0.22s var(--am-ease) 0.16s, flex-basis 0.22s var(--am-ease) 0.16s, opacity 0.16s ease 0.16s, margin-inline-start 0.22s var(--am-ease) 0.16s;
+  /* 300ms grace before closing so brief drift off the slider doesn't drop it */
+  transition: width 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s, flex-basis 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s, opacity 0.14s ease 0.3s, margin-inline-start 0.18s cubic-bezier(0.4, 0, 1, 1) 0.3s;
 }
 
 html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within, :active):not(.DabE0nvIc3U1_SboC5v3):not([style*="--slider-width: 80px"]):not([style*="--slider-width: 100px"]) > div:has(.progress-bar, [data-testid="progress-bar"]),
 html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within, :active) :is(.volume-bar__slider-container, .GRePaldGFb3UeyjULrVd, .f6qznX9ZxqApiZY21CjR):not(.XXvketj9of6WScscnAix):not(.BbvskFurY2ErUOMerplg) {
-  flex: 0 0 84px !important;
-  width: 84px !important;
-  min-width: 64px !important;
+  flex: 0 0 min(var(--am-vol-w, 74px), var(--am-vol-cap, 160px)) !important;
+  width: min(var(--am-vol-w, 74px), var(--am-vol-cap, 160px)) !important;
+  min-width: 0 !important;
   opacity: 1 !important;
   overflow: visible !important;
   pointer-events: auto !important;
   margin-inline-start: 4px !important;
-  transition: width 0.22s var(--am-ease) 0s, flex-basis 0.22s var(--am-ease) 0s, opacity 0.16s ease 0s, margin-inline-start 0.22s var(--am-ease) 0s;
+  /* 60ms hover intent so sweeping the cursor across the cluster doesn't flash it open */
+  transition: width 0.26s var(--am-ease) 0.06s, flex-basis 0.26s var(--am-ease) 0.06s, opacity 0.16s ease 0.06s, margin-inline-start 0.26s var(--am-ease) 0.06s;
+}
+
+/* Volume slider engaged state: hovering the speaker or the slider, keyboard focus, or dragging
+   all share one look (thicker track, knob scales in, accent fades in). */
+@property --progress-bar-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 4px;
+}
+
+/* Spotify declares --progress-bar-height on .progress-bar itself, so it must be overridden there */
+[data-testid="now-playing-bar"] [data-testid="volume-bar"] .progress-bar {
+  --progress-bar-height: 4px;
+  transition: --progress-bar-height 0.2s var(--am-ease);
+}
+
+[data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within) .progress-bar {
+  --progress-bar-height: 6px;
+}
+
+[data-testid="now-playing-bar"] [data-testid="volume-bar"] .progress-bar:active {
+  --progress-bar-height: 7px;
+}
+
+/* Inset the track by the knob radius: .progress-bar clips overflow, which halved the knob at 0%/100% */
+[data-testid="now-playing-bar"] [data-testid="volume-bar"] .x-progressBar-progressBarBg {
+  left: 6px;
+  width: calc(100% - 12px);
+}
+
+[data-testid="now-playing-bar"] [data-testid="volume-bar"] .progress-bar__slider {
+  display: flex !important;
+  transform: translateY(-50%) scale(0);
+  transition: transform 0.18s var(--am-ease);
+}
+
+[data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within) .progress-bar__slider {
+  transform: translateY(-50%) scale(1);
+}
+
+[data-testid="now-playing-bar"] [data-testid="volume-bar-toggle-mute-button"] svg {
+  transition: transform 0.12s var(--am-ease);
+}
+
+[data-testid="now-playing-bar"] [data-testid="volume-bar-toggle-mute-button"]:active svg {
+  transform: scale(0.88);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-testid="now-playing-bar"] [data-testid="volume-bar"],
+  [data-testid="now-playing-bar"] [data-testid="volume-bar"] * {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
 }
 
 [data-testid="now-playing-bar"] .playback-bar,
@@ -1557,8 +1613,12 @@ html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:
   border-radius: 999px;
 }
 
+[data-testid="volume-bar"] .x-progressBar-fillColor {
+  transition: background-color 0.16s ease;
+}
+
 .playback-progressbar:hover .x-progressBar-fillColor,
-[data-testid="volume-bar"]:hover .x-progressBar-fillColor {
+[data-testid="volume-bar"]:is(:hover, :focus-within) .x-progressBar-fillColor {
   background-color: var(--am-accent) !important;
 }
 
@@ -2600,6 +2660,10 @@ img[src*="equaliser-green"] {
 
   [data-testid="now-playing-bar"] > div:not(.encore-bright-accent-set):not(div + div) {
     padding: 8px 12px !important;
+  }
+
+  :root {
+    --am-vol-cap: 56px;
   }
 
   [data-testid="now-playing-bar"] :is(.main-nowPlayingBar-nowPlayingBar, .dhrE1Mg11rVzWEJ5Xy84) {
