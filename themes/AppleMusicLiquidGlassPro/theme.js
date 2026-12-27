@@ -528,20 +528,35 @@
   }, true);
 
   let alignSet = new Set();
+  const scrollHideTimers = new WeakMap();
   document.addEventListener(
     "scroll",
     (event) => {
-      if (event.target.matches?.(SCROLLERS)) {
+      const target = event.target;
+      const host = target?.closest?.("[data-overlayscrollbars]");
+      if (host) {
+        if (!host.classList.contains("am-scrolling")) host.classList.add("am-scrolling");
+        const prev = scrollHideTimers.get(host);
+        if (prev) clearTimeout(prev);
+        scrollHideTimers.set(
+          host,
+          setTimeout(() => {
+            host.classList.remove("am-scrolling");
+            scrollHideTimers.delete(host);
+          }, 900)
+        );
+      }
+      if (target?.matches?.(SCROLLERS)) {
         if (!alignSet.size) {
           requestAnimationFrame(() => {
             alignSet.forEach((s) => alignEnd(s, false));
             alignSet = new Set();
           });
         }
-        alignSet.add(event.target);
+        alignSet.add(target);
       }
-      if (event.target.matches?.(".main-view-container__scroll-node > [data-overlayscrollbars-viewport]")) {
-        const st = event.target.scrollTop;
+      if (target?.matches?.(".main-view-container__scroll-node > [data-overlayscrollbars-viewport]")) {
+        const st = target.scrollTop;
         const scrolled = st > 160;
         document.documentElement.classList.toggle("am-main-scrolled", scrolled);
         const topBar = document.querySelector("#main-view .main-topBar-container");
@@ -549,8 +564,8 @@
           topBar.style.setProperty("--am-tb", scrolled ? "1" : String(Math.max(0, Math.min(1, (st - 100) / 80))));
         }
       }
-      if (event.target.matches?.("#Desktop_PanelContainer_Id [data-overlayscrollbars-viewport]")) {
-        document.documentElement.classList.toggle("am-panel-scrolled", event.target.scrollTop > 0);
+      if (target?.matches?.("#Desktop_PanelContainer_Id [data-overlayscrollbars-viewport]")) {
+        document.documentElement.classList.toggle("am-panel-scrolled", target.scrollTop > 0);
       }
     },
     { capture: true, passive: true }

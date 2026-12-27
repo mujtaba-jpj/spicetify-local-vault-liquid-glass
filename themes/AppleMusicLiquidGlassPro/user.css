@@ -1831,17 +1831,22 @@ html.am-main-scrolled .main-topBar-container::before {
   bottom: 100px !important;
 }
 
-/* Keep Left Sidebar OverlayScrollbar slim, tucked to the edge, and hidden at rest so it never covers collapsed icons */
-#Desktop_LeftSidebar_Id .os-scrollbar-vertical {
-  --os-size: 5px !important;
+/* Keep OverlayScrollbars across all panes slim and hidden at rest; reveal only while scrolling or interacting */
+.os-scrollbar-vertical,
+.os-scrollbar-horizontal {
+  --os-size: 6px !important;
   --os-padding-perpendicular: 1px !important;
   --os-handle-border-radius: 999px !important;
-  --os-handle-bg: rgba(var(--spice-rgb-text), 0.16) !important;
-  --os-handle-bg-hover: rgba(var(--spice-rgb-text), 0.34) !important;
-  --os-handle-bg-active: rgba(var(--spice-rgb-text), 0.46) !important;
+  --os-handle-bg: rgba(var(--spice-rgb-text), 0.18) !important;
+  --os-handle-bg-hover: rgba(var(--spice-rgb-text), 0.36) !important;
+  --os-handle-bg-active: rgba(var(--spice-rgb-text), 0.48) !important;
+  opacity: 0 !important;
+  transition: opacity 0.22s ease !important;
+}
+
+#Desktop_LeftSidebar_Id .os-scrollbar-vertical {
+  --os-size: 5px !important;
   right: 1px !important;
-  opacity: 0;
-  transition: opacity 0.2s ease;
 }
 
 #Desktop_LeftSidebar_Id:has(.main-yourLibraryX-headerIsCollapsed) .os-scrollbar-vertical {
@@ -1849,9 +1854,13 @@ html.am-main-scrolled .main-topBar-container::before {
   --os-padding-perpendicular: 0px !important;
 }
 
-#Desktop_LeftSidebar_Id:hover .os-scrollbar-vertical:not(.os-scrollbar-unusable),
-#Desktop_LeftSidebar_Id .os-scrollbar-vertical.os-scrollbar-interaction:not(.os-scrollbar-unusable) {
-  opacity: 1;
+.am-scrolling > .os-scrollbar-vertical:not(.os-scrollbar-unusable),
+.am-scrolling > .os-scrollbar-horizontal:not(.os-scrollbar-unusable),
+.os-scrollbar-vertical:hover:not(.os-scrollbar-unusable),
+.os-scrollbar-horizontal:hover:not(.os-scrollbar-unusable),
+.os-scrollbar-vertical.os-scrollbar-interaction:not(.os-scrollbar-unusable),
+.os-scrollbar-horizontal.os-scrollbar-interaction:not(.os-scrollbar-unusable) {
+  opacity: 1 !important;
 }
 
 .am-lyrics .main-view-container__scroll-node > .os-scrollbar-vertical {
