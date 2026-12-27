@@ -122,11 +122,13 @@
     const isHome = document.documentElement.classList.contains("am-home") || Boolean(main.querySelector('[data-testid="home-ads-container"]'));
 
     if (firstChip) {
+      const chipVisible = firstChip.getBoundingClientRect().height > 12;
       let el = firstChip.parentElement;
       for (let depth = 0; el && el !== mainView && depth < 9; depth++, el = el.parentElement) {
         const cs = getComputedStyle(el);
         if (cs.position === "sticky") {
-          if (!el.classList.contains("am-chips-sticky")) el.classList.add("am-chips-sticky");
+          const hasVisibleBar = chipVisible && el.getBoundingClientRect().height >= 28;
+          el.classList.toggle("am-chips-sticky", hasVisibleBar);
           for (const child of el.children) {
             if (child.tagName === "DIV" && !child.contains(firstChip) && !child.classList.contains("am-clear-bg")) {
               child.classList.add("am-clear-bg");

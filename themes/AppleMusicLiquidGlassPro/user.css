@@ -697,6 +697,13 @@ html:not([data-am-os="windows"]) #global-nav-bar {
   box-shadow: none !important;
 }
 
+/* Hide sliced-off right-panel peek content while collapsed so only the clean frosted rail & toggle chevron show */
+.Root__right-sidebar-collapsed #Desktop_PanelContainer_Id {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 #Desktop_PanelContainer_Id {
   position: relative;
   z-index: 2;
@@ -1824,6 +1831,29 @@ html.am-main-scrolled .main-topBar-container::before {
   bottom: 100px !important;
 }
 
+/* Keep Left Sidebar OverlayScrollbar slim, tucked to the edge, and hidden at rest so it never covers collapsed icons */
+#Desktop_LeftSidebar_Id .os-scrollbar-vertical {
+  --os-size: 5px !important;
+  --os-padding-perpendicular: 1px !important;
+  --os-handle-border-radius: 999px !important;
+  --os-handle-bg: rgba(var(--spice-rgb-text), 0.16) !important;
+  --os-handle-bg-hover: rgba(var(--spice-rgb-text), 0.34) !important;
+  --os-handle-bg-active: rgba(var(--spice-rgb-text), 0.46) !important;
+  right: 1px !important;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+#Desktop_LeftSidebar_Id:has(.main-yourLibraryX-headerIsCollapsed) .os-scrollbar-vertical {
+  --os-size: 3px !important;
+  --os-padding-perpendicular: 0px !important;
+}
+
+#Desktop_LeftSidebar_Id:hover .os-scrollbar-vertical:not(.os-scrollbar-unusable),
+#Desktop_LeftSidebar_Id .os-scrollbar-vertical.os-scrollbar-interaction:not(.os-scrollbar-unusable) {
+  opacity: 1;
+}
+
 .am-lyrics .main-view-container__scroll-node > .os-scrollbar-vertical {
   top: calc(var(--am-nav-height) + 6px) !important;
 }
@@ -1918,23 +1948,25 @@ section[data-testid$="-page"] > div[style*="--background-base"] {
   opacity: 0 !important;
 }
 
-/* Sticky Home/Search filter-chips bar: clean frosted backdrop ONLY when chips are actually rendered */
-.am-home .w2WpffC3sNc7GAWa4JVW:has([data-encore-id="chip"]),
-.am-chips-sticky:has([data-encore-id="chip"]),
-.main-home-filterChipsContainer:has([data-encore-id="chip"]) {
-  background: rgba(var(--spice-rgb-main), 0.78) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
-  backdrop-filter: blur(24px) saturate(180%) !important;
-  border-bottom: 1px solid var(--am-separator) !important;
-}
-
-.main-home-filterChipsContainer:not(:has([data-encore-id="chip"])),
-.am-chips-sticky:not(:has([data-encore-id="chip"])) {
-  padding-top: 0 !important;
+/* Sticky Home/Search filter-chips bar: clean frosted backdrop + divider ONLY when visibly populated & scrolled */
+.am-home .w2WpffC3sNc7GAWa4JVW,
+.main-home-filterChipsContainer,
+.am-chips-sticky {
   background: transparent !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   border-bottom: 0 !important;
+}
+
+.main-home-filterChipsContainer:not(.am-chips-sticky) {
+  padding-top: 0 !important;
+}
+
+html.am-main-scrolled .am-chips-sticky {
+  background: rgba(var(--spice-rgb-main), 0.78) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+  backdrop-filter: blur(24px) saturate(180%) !important;
+  border-bottom: 1px solid var(--am-separator) !important;
 }
 
 .am-chips-sticky::before,
@@ -2059,7 +2091,14 @@ html.am-artist-immersive #main-view + div > :is(div, aside):not(#Desktop_PanelCo
   background-color: transparent !important;
 }
 
-html.am-artist-immersive #Desktop_PanelContainer_Id {
+html.am-artist-immersive /* Hide sliced-off right-panel peek content while collapsed so only the clean frosted rail & toggle chevron show */
+.Root__right-sidebar-collapsed #Desktop_PanelContainer_Id {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+#Desktop_PanelContainer_Id {
   padding-top: 0 !important;
   background: transparent !important;
   -webkit-backdrop-filter: none !important;
