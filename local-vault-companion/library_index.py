@@ -1771,10 +1771,11 @@ class LibraryIndex:
                             except OSError:
                                 pass
                             junk.unlink(missing_ok=True)
-                        try:
-                            os.chmod(cur, stat.S_IWRITE | stat.S_IREAD)
-                        except OSError:
-                            pass
+                        if IS_WINDOWS:
+                            try:
+                                os.chmod(cur, stat.S_IWRITE | stat.S_IREAD)
+                            except OSError:
+                                pass
                         cur.rmdir()
                         cur = cur.parent
                     except OSError:
