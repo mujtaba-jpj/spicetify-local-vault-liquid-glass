@@ -1525,24 +1525,27 @@ html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:
 
 /* Volume slider engaged state: hovering the speaker or the slider, keyboard focus, or dragging
    all share one look (thicker track, knob scales in, accent fades in). */
-@property --progress-bar-height {
-  syntax: "<length>";
-  inherits: true;
-  initial-value: 4px;
-}
-
-/* Spotify declares --progress-bar-height on .progress-bar itself, so it must be overridden there */
+/* The track is drawn at its full 7px and squashed with scaleY so the swell runs on the compositor;
+   animating real height repainted the track (and the glass blur behind it) every frame.
+   Spotify declares --progress-bar-height on .progress-bar itself, so it must be overridden there. */
 [data-testid="now-playing-bar"] [data-testid="volume-bar"] .progress-bar {
-  --progress-bar-height: 4px;
-  transition: --progress-bar-height 0.2s var(--am-ease);
-}
-
-[data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within) .progress-bar {
-  --progress-bar-height: 6px;
-}
-
-[data-testid="now-playing-bar"] [data-testid="volume-bar"] .progress-bar:active {
   --progress-bar-height: 7px;
+}
+
+/* First child of the track background wraps the track and both fills; the knob is a sibling */
+[data-testid="now-playing-bar"] [data-testid="volume-bar"] .x-progressBar-progressBarBg > div:first-child {
+  transform: scaleY(0.5714);
+  transform-origin: center;
+  transition: transform 0.2s var(--am-ease), background-color 0.16s ease;
+  will-change: transform;
+}
+
+[data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within) .x-progressBar-progressBarBg > div:first-child {
+  transform: scaleY(0.8571);
+}
+
+[data-testid="now-playing-bar"] [data-testid="volume-bar"] .progress-bar:active .x-progressBar-progressBarBg > div:first-child {
+  transform: scaleY(1);
 }
 
 /* Inset the track by the knob radius: .progress-bar clips overflow, which halved the knob at 0%/100% */
