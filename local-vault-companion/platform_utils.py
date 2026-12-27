@@ -83,8 +83,8 @@ def is_hidden_or_system_dir(path: str | Path) -> bool:
         try:
             attrs = getattr(os.stat(p), "st_file_attributes", 0)
             hidden_bit = getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 0x2)
-            system_bit = getattr(stat, "FILE_ATTRIBUTE_SYSTEM", 0x4)
-            if attrs & (hidden_bit | system_bit):
+            # Only skip HIDDEN directories (not SYSTEM-only, which Windows sets on custom-icon desktop.ini folders)
+            if attrs & hidden_bit:
                 return True
         except OSError:
             pass
@@ -325,6 +325,8 @@ def trim_log_file_in_place(log_path: Path, max_bytes: int, keep_bytes: int) -> t
         # and reopen afterward so Windows never hits PermissionError or leaves trailing NULs.
         for sname, (mpath, mfh) in list(_MANAGED_LOG_STREAMS.items()):
             if path_key(mpath, resolve=True) == target_key:
+                if getattr(sys, sname, None) is mfh:
+                    setattr(sys, sname, None)
                 try:
                     mfh.flush()
                     mfh.close()
@@ -411,7 +413,6 @@ def pick_folder(prompt: str = "Choose Spotify Local Files folder") -> str | None
             "$owner.TopMost = $true; "
             "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
             f"$dlg.Description = '{ps_prompt}'; "
-            "$dlg.UseDescriptionForTitle = $true; "
             "$dlg.ShowNewFolderButton = $true; "
             "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { "
             "[Console]::WriteLine($dlg.SelectedPath) }; "
@@ -462,8 +463,29 @@ def pick_folder(prompt: str = "Choose Spotify Local Files folder") -> str | None
     return _pick_folder_tk(clean_prompt)
 
 
+def _windows_drive_has_recycle_bin(abs_target: str) -> bool:
+    """Return True only for fixed local drives that support Windows Recycle Bin (refuses network/UNC/removable)."""
+    if not abs_target or abs_target.startswith("\\\\"):
+        return False
+    drive, _ = os.path.splitdrive(abs_target)
+    if not drive:
+        return False
+    DRIVE_FIXED = 3
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
+    kernel32.GetDriveTypeW.restype = ctypes.c_uint
+    return int(kernel32.GetDriveTypeW(drive + "\\")) == DRIVE_FIXED
+
+
 def _move_to_trash_windows(target: Path) -> bool:
     from ctypes import wintypes
+
+    abs_target = normalize_path(target)
+    if not _windows_drive_has_recycle_bin(abs_target):
+        raise OSError(
+            f"Recycle Bin is unavailable for '{abs_target}' (network or removable drive); "
+            "refusing silent permanent deletion"
+        )
 
     FO_DELETE = 3
     FOF_SILENT = 0x0004
@@ -472,6 +494,9 @@ def _move_to_trash_windows(target: Path) -> bool:
     FOF_NOERRORUI = 0x0400
 
     class SHFILEOPSTRUCTW(ctypes.Structure):
+        # shellapi.h uses 1-byte packing on 32-bit Windows and default 8-byte alignment on 64-bit Windows
+        if ctypes.sizeof(ctypes.c_void_p) == 4:
+            _pack_ = 1
         _fields_ = [
             ("hwnd", wintypes.HWND),
             ("wFunc", wintypes.UINT),
@@ -483,7 +508,6 @@ def _move_to_trash_windows(target: Path) -> bool:
             ("lpszProgressTitle", wintypes.LPCWSTR),
         ]
 
-    abs_target = normalize_path(target)
     # create_unicode_buffer appends one trailing NUL; adding "\0" guarantees double-NUL termination.
     buf = ctypes.create_unicode_buffer(abs_target + "\0")
     op = SHFILEOPSTRUCTW()

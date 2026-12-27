@@ -63,10 +63,11 @@ def parse_spotify_prefs_local_dirs(content: str, *, check_exists: bool = True) -
             if not candidate:
                 continue
             # Unescape JSON-style doubled backslashes from Windows Spotify prefs (e.g. C:\\Users\\...)
-            if "\\\\" in candidate:
-                prefix = "\\\\" if candidate.startswith("\\\\\\\\") else ""
-                rest = candidate[4:] if prefix else candidate
-                candidate = prefix + rest.replace("\\\\", "\\")
+            # without mangling already-unescaped UNC paths like \\server\share.
+            if candidate.startswith("\\\\\\\\"):
+                candidate = "\\\\" + candidate[4:].replace("\\\\", "\\")
+            elif not candidate.startswith("\\\\") and "\\\\" in candidate:
+                candidate = candidate.replace("\\\\", "\\")
             if not _is_abs_prefs_path(candidate):
                 continue
             if check_exists and not os.path.isdir(candidate):

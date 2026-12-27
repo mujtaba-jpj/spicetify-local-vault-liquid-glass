@@ -31,6 +31,7 @@ from config import (
     save_config,
 )
 from platform_utils import (
+    IS_WINDOWS,
     is_hidden_or_system_dir,
     move_to_trash,
     normalize_path,
@@ -110,37 +111,45 @@ def _clamp_organize_path(
     title_stem: str,
     ext: str,
     max_path: int = 240,
+    *,
+    windows_compat: bool | None = None,
 ) -> tuple[str, str, str]:
-    """Clamp artist/album/filename segments so destination path stays within Windows MAX_PATH headroom."""
+    """Clamp artist/album/filename segments for Windows MAX_PATH headroom without splitting albums.
+
+    Artist and album folder caps depend ONLY on `base` (never on individual track title length),
+    so every track of the same album always lands in the exact same folder.
+    """
     a_dir = artist_dir or "Unknown Artist"
     alb_dir = album_dir or "Singles"
     t_stem = title_stem or "Untitled"
-    base_len = len(str(base))
 
-    def _total_len(a: str, b: str, t: str) -> int:
-        # base + / + a + / + b + / + prefix + t + ext
-        return base_len + 3 + len(a) + len(b) + len(track_prefix) + len(t) + len(ext)
-
-    if _total_len(a_dir, alb_dir, t_stem) <= max_path:
+    apply_win = IS_WINDOWS if windows_compat is None else windows_compat
+    if not apply_win:
         return a_dir, alb_dir, f"{track_prefix}{t_stem}{ext}"
 
-    budget = max(36, max_path - base_len - 3 - len(track_prefix) - len(ext))
-    # Cap artist and album folders first while keeping meaningful names, then trim title stem
-    a_cap = max(12, min(len(a_dir), budget // 4))
-    b_cap = max(12, min(len(alb_dir), budget // 4))
-    t_cap = max(12, budget - a_cap - b_cap)
+    base_len = len(str(base))
+    # Always reserve deterministic folder caps independent of track title length
+    min_file_budget = 64
+    dir_budget = max(24, max_path - base_len - 3 - min_file_budget)
+    a_cap = max(12, min(64, dir_budget // 2))
+    b_cap = max(12, min(64, dir_budget - a_cap))
 
-    a_dir = sanitize_filename(a_dir, max_len=a_cap)
-    alb_dir = sanitize_filename(alb_dir, max_len=b_cap)
-    t_stem = sanitize_filename(t_stem, max_len=t_cap)
+    if len(a_dir) > a_cap:
+        a_dir = sanitize_filename(a_dir, max_len=a_cap, windows_compat=True)
+    if len(alb_dir) > b_cap:
+        alb_dir = sanitize_filename(alb_dir, max_len=b_cap, windows_compat=True)
 
-    # Final safety trim if sanitization prefixed a reserved device name
-    while _total_len(a_dir, alb_dir, t_stem) > max_path and len(t_stem) > 8:
+    # Now trim ONLY the track title stem to fit the remaining path budget
+    max_stem_len = max(8, max_path - base_len - 3 - len(a_dir) - len(alb_dir) - len(track_prefix) - len(ext))
+    if len(t_stem) > max_stem_len:
+        t_stem = sanitize_filename(t_stem, max_len=max_stem_len, windows_compat=True)
+
+    # Final safety trim on stem only (preserves identical artist/album folders across the album)
+    def _total_len(t: str) -> int:
+        return base_len + 3 + len(a_dir) + len(alb_dir) + len(track_prefix) + len(t) + len(ext)
+
+    while _total_len(t_stem) > max_path and len(t_stem) > 8:
         t_stem = t_stem[:-1].rstrip(". ")
-    while _total_len(a_dir, alb_dir, t_stem) > max_path and len(alb_dir) > 8:
-        alb_dir = alb_dir[:-1].rstrip(". ")
-    while _total_len(a_dir, alb_dir, t_stem) > max_path and len(a_dir) > 8:
-        a_dir = a_dir[:-1].rstrip(". ")
 
     return a_dir, alb_dir, f"{track_prefix}{t_stem}{ext}"
 
@@ -383,6 +392,9 @@ class LibraryIndex:
                 for fkey, _path_str, info in probed:
                     if not info:
                         continue
+                    ex = existing_by_key.get(fkey)
+                    if ex is not None and ex[0] != info["path"]:
+                        conn.execute("DELETE FROM tracks WHERE path = ?", (ex[0],))
                     self._upsert_track(conn, info)
                     if fkey in existing_by_key:
                         updated += 1
@@ -1668,27 +1680,34 @@ class LibraryIndex:
             dst_dir.mkdir(parents=True, exist_ok=True)
             dst = dst_dir / fname
 
-            # Compare lexical desired path against actual on-disk path so NTFS Path.resolve()
-            # does not mask case-only renames with the old on-disk casing.
+            # Compare lexical desired path against actual on-disk path and check os.path.samefile
+            # so case-only renames work on both NTFS and case-insensitive APFS/SMB.
             src_actual = normalize_path(src.resolve())
             dst_desired = normalize_path(dst)
             if dst_desired == src_actual:
                 skipped += 1
                 continue
 
-            is_case_only_rename = path_key(dst_desired) == path_key(src_actual)
-            if is_case_only_rename and dst.name == Path(src_actual).name:
-                # Only an existing parent directory's case differed; file name itself is already exact
+            is_same_file = False
+            if dst.exists():
+                try:
+                    is_same_file = os.path.samefile(src, dst)
+                except OSError:
+                    is_same_file = False
+
+            if is_same_file and dst.name == Path(src_actual).name:
+                # Only an existing parent directory's case differed; filename itself is already exact
                 skipped += 1
                 continue
-            if not is_case_only_rename and dst.exists():
+            if not is_same_file and dst.exists():
                 dst = dst_dir / f"{dst.stem} ({row['id'][:4]}){dst.suffix}"
 
+            dst_existed_before = dst.exists()
             try:
                 old_custom_art = get_custom_artwork_path(src)
                 src_parent = src.parent.resolve()
-                if is_case_only_rename:
-                    # Two-step rename ensures NTFS/APFS updates filename/directory casing reliably
+                if is_same_file:
+                    # Two-step rename ensures NTFS/APFS updates filename casing reliably
                     tmp_path = src.with_name(f".lv_case_{uuid.uuid4().hex[:8]}{src.suffix}")
                     os.replace(str(src), str(tmp_path))
                     try:
@@ -1701,8 +1720,8 @@ class LibraryIndex:
                     try:
                         shutil.move(str(src), str(dst))
                     except Exception:
-                        # Clean up partial/orphan target if cross-drive copy succeeded but source unlink failed (e.g. Windows lock)
-                        if src.exists() and dst.exists():
+                        # Clean up partial/orphan target only if it did not exist prior to this move
+                        if not dst_existed_before and src.exists() and dst.exists():
                             try:
                                 dst.unlink(missing_ok=True)
                             except OSError:
@@ -1752,6 +1771,10 @@ class LibraryIndex:
                             except OSError:
                                 pass
                             junk.unlink(missing_ok=True)
+                        try:
+                            os.chmod(cur, stat.S_IWRITE | stat.S_IREAD)
+                        except OSError:
+                            pass
                         cur.rmdir()
                         cur = cur.parent
                     except OSError:

@@ -84,30 +84,71 @@ class TestPlatformUtils(unittest.TestCase):
 
     def test_sanitize_filename_windows_reserved_and_trailing_chars(self) -> None:
         for reserved in ("CON", "prn", "AUX", "nul", "COM1", "com9", "LPT1", "lpt9"):
-            cleaned = lv_media.sanitize_filename(reserved)
+            cleaned = lv_media.sanitize_filename(reserved, windows_compat=True)
             self.assertTrue(cleaned.startswith("_"), f"Reserved name {reserved} should be prefixed: got {cleaned!r}")
-            cleaned_ext = lv_media.sanitize_filename(f"{reserved}.mp3")
+            cleaned_ext = lv_media.sanitize_filename(f"{reserved}.mp3", windows_compat=True)
             self.assertTrue(cleaned_ext.startswith("_"), f"Reserved name with ext {reserved}.mp3 -> {cleaned_ext!r}")
 
+        # macOS/Linux libraries should not have ordinary titles like "Con" renamed
+        self.assertEqual(lv_media.sanitize_filename("Con", windows_compat=False), "Con")
         self.assertEqual(lv_media.sanitize_filename("Track Name...   "), "Track Name")
         self.assertEqual(lv_media.sanitize_filename("   ...  "), "Untitled")
         self.assertEqual(lv_media.sanitize_filename("A:B*C?D<E>F|G"), "ABCDEFG")
 
-    def test_clamp_organize_path_max_path_headroom(self) -> None:
-        base = self.root / ("nested_" * 12)
-        a_dir, alb_dir, fname = lv_index._clamp_organize_path(
+    def test_clamp_organize_path_max_path_headroom_and_album_consistency(self) -> None:
+        base = self.root / ("nested_" * 10)
+        artist = "Ludwig van Beethoven & Berliner Philharmoniker"
+        album = "Symphony No. 9 in D Minor Op. 125 Choral - Herbert von Karajan (1963 Remastered Edition)"
+        a1, b1, f1 = lv_index._clamp_organize_path(
             base,
-            artist_dir="A" * 100,
-            album_dir="B" * 100,
+            artist_dir=artist,
+            album_dir=album,
             track_prefix="01 - ",
-            title_stem="C" * 120,
+            title_stem="Intro",
             ext=".flac",
             max_path=240,
+            windows_compat=True,
         )
-        full_len = len(str(base / a_dir / alb_dir / fname))
-        self.assertLessEqual(full_len, 240)
-        self.assertTrue(fname.startswith("01 - "))
-        self.assertTrue(fname.endswith(".flac"))
+        a2, b2, f2 = lv_index._clamp_organize_path(
+            base,
+            artist_dir=artist,
+            album_dir=album,
+            track_prefix="02 - ",
+            title_stem="IV. Presto - Allegro assai - Ode an die Freude (Live in Berlin Philharmonic Hall Remaster)" * 2,
+            ext=".flac",
+            max_path=240,
+            windows_compat=True,
+        )
+        # Every track on the same album MUST land in the exact same artist/album directory
+        self.assertEqual((a1, b1), (a2, b2))
+        self.assertLessEqual(len(str(base / a1 / b1 / f1)), 240)
+        self.assertLessEqual(len(str(base / a2 / b2 / f2)), 240)
+        self.assertTrue(f2.startswith("02 - "))
+        self.assertTrue(f2.endswith(".flac"))
+
+        # Non-Windows leaves long album folder names unclamped
+        a_posix, b_posix, _ = lv_index._clamp_organize_path(
+            base,
+            artist_dir=artist,
+            album_dir=album,
+            track_prefix="01 - ",
+            title_stem="Intro",
+            ext=".flac",
+            max_path=240,
+            windows_compat=False,
+        )
+        self.assertEqual(b_posix, album)
+
+    def test_windows_recycle_bin_refuses_unc_and_non_fixed_drives(self) -> None:
+        if sys.platform != "win32":
+            return
+        self.assertFalse(lv_platform._windows_drive_has_recycle_bin(r"\\nas-server\music\song.mp3"))
+        with mock.patch.object(lv_platform, "_windows_drive_has_recycle_bin", return_value=False):
+            dummy = self.root / "network_song.mp3"
+            dummy.write_bytes(b"data")
+            with self.assertRaises(OSError):
+                lv_platform._move_to_trash_windows(dummy)
+            self.assertTrue(dummy.exists(), "File must not be permanently deleted when Recycle Bin is unavailable")
 
     def test_spotify_prefs_parsing_windows_macos_linux_and_store(self) -> None:
         d1 = self.root / "MusicOne"
@@ -125,14 +166,15 @@ class TestPlatformUtils(unittest.TestCase):
         parsed = lv_config.parse_spotify_prefs_local_dirs(prefs_text, check_exists=True)
         self.assertEqual(len(parsed), 2)
 
-        # Synthetic non-existence check for Windows, UNC, and POSIX paths
+        # Synthetic non-existence check for Windows, unescaped UNC, escaped UNC, and POSIX paths
         raw_prefs = (
-            'local-files.sources="C:\\\\Users\\\\Alice\\\\Music\\\\Local, D:/Beats, /Users/bob/Music, relative/bad"\n'
+            'local-files.sources="C:\\\\Users\\\\Alice\\\\Music\\\\Local, D:/Beats, \\\\nas\\music, /Users/bob/Music, relative/bad"\n'
         )
         parsed_raw = lv_config.parse_spotify_prefs_local_dirs(raw_prefs, check_exists=False)
-        self.assertEqual(len(parsed_raw), 3)
+        self.assertEqual(len(parsed_raw), 4)
         self.assertTrue(any("Alice" in p for p in parsed_raw))
         self.assertTrue(any("Beats" in p for p in parsed_raw))
+        self.assertTrue(any("nas" in p.lower() for p in parsed_raw))
         self.assertTrue(any("bob" in p for p in parsed_raw))
 
         # Windows Classic + Microsoft Store prefs discovery

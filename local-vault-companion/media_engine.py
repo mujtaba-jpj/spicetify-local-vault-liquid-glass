@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from config import ART_CACHE_DIR, AUDIO_EXTENSIONS, CONFIG_DIR, SPOTIFY_NATIVE_EXTENSIONS
-from platform_utils import normalize_path, path_key, popen_cmd, resolve_tool, run_cmd, safe_log
+from platform_utils import IS_WINDOWS, normalize_path, path_key, popen_cmd, resolve_tool, run_cmd, safe_log
 
 STAGING_DIR = CONFIG_DIR / "staging"
 _SAFE_STAGE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{4,48}$")
@@ -57,17 +57,19 @@ JUNK_TITLE_PATTERNS = [
 ]
 
 
-def sanitize_filename(name: str, max_len: int = 140) -> str:
+def sanitize_filename(name: str, max_len: int = 140, *, windows_compat: bool | None = None) -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", name or "").strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
     cleaned = cleaned[:max_len].rstrip(". ")
     if not cleaned or cleaned in {".", ".."}:
         return "Untitled"
-    # Guard Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9) including with extensions
-    stem_part = cleaned.split(".", 1)[0].rstrip(" ").lower()
-    if stem_part in _WINDOWS_RESERVED_NAMES:
-        cleaned = f"_{cleaned}"
-        cleaned = cleaned[:max_len].rstrip(". ")
+    # Guard Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9) on Windows
+    apply_win = IS_WINDOWS if windows_compat is None else windows_compat
+    if apply_win:
+        stem_part = cleaned.split(".", 1)[0].rstrip(" ").lower()
+        if stem_part in _WINDOWS_RESERVED_NAMES:
+            cleaned = f"_{cleaned}"
+            cleaned = cleaned[:max_len].rstrip(". ")
     return cleaned or "Untitled"
 
 
