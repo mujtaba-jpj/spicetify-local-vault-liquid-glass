@@ -7,7 +7,7 @@
 **macOS Tahoe / iOS 26 Liquid Glass for Spotify — paired with a lightweight local music & link manager.**
 
 <p>
-  <img src="https://img.shields.io/badge/platform-macOS%20(theme%20cross--platform)-1C1C1E?style=flat-square" alt="Platform">
+  <img src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-1C1C1E?style=flat-square" alt="Platform: macOS, Windows, Linux">
   <img src="https://img.shields.io/badge/Spicetify-2.46%2B-FA2D48?style=flat-square" alt="Spicetify 2.46+">
   <img src="https://img.shields.io/badge/schemes-16%20(Dark%20%26%20Light)-FA2D48?style=flat-square" alt="16 Color Schemes">
   <img src="https://img.shields.io/badge/companion-Python%20stdlib%20only-30D158?style=flat-square" alt="Zero-Dependency Python Companion">
@@ -78,8 +78,8 @@ A ground-up Liquid Glass theme for Spotify inspired by macOS Tahoe and Apple Mus
 - **Floating Liquid Glass Player:** Concentric `26px` capsule with `12px` artwork, pointer-tracked specular rims, and pages scrolling cleanly underneath.
 - **Fast & Consistent:** Cleanly unified glass tooltips, menus, search pills, and dialogs with lightweight DOM observers that ignore playback timer ticks.
 
-### 2. Local Vault (macOS Custom App + Companion + Extension)
-A native-feeling local audio library, link downloader, and AI tagger that plugs straight into Spotify's search bar.
+### 2. Local Vault (Cross-Platform Custom App + Companion + Extension)
+A native-feeling local audio library, link downloader, and AI tagger for macOS, Windows, and Linux that plugs straight into Spotify's search bar.
 
 - **Link Downloader & Local File Drop:** Paste or drag-and-drop YouTube, SoundCloud, Bandcamp, or playlist URLs — or drop local audio files and folders (`MP3`, `M4A`, `WAV`, `FLAC`, `AIFF`, `OGG`, `OPUS`). Shows exact source audio quality and converts to Spotify-native `M4A`/`MP3` or lossless `WAV`/`FLAC`.
 - **Automatic AI Tagging & Cover Art:** Auto-tags downloads and dropped files using your choice of free cloud AI (Gemini, Groq, OpenRouter), local Ollama, or zero-key music databases (Genius, iTunes, Deezer, MusicBrainz). Embeds lossless tags and full-resolution square covers — including native RIFF ID3v2.3 artwork inside `.wav` files.
@@ -95,8 +95,25 @@ A native-feeling local audio library, link downloader, and AI tagger that plugs 
 2. Search for **Apple Music Liquid Glass Pro** and click **Install**.
 3. Use the top-left sun/moon icon to switch Dark/Light and the top-right colored dot to pick accents and glass clarity.
 
-### Option B — Full Suite: Theme + Local Vault (macOS)
-Requires [Spicetify](https://spicetify.app), Python 3, `yt-dlp`, and `ffmpeg` (`brew install yt-dlp ffmpeg`).
+### Option B — Full Suite: Theme + Local Vault (Windows)
+Requires [Spicetify](https://spicetify.app), Python 3, `yt-dlp`, and `ffmpeg` (`winget install Python.Python.3.13 yt-dlp.yt-dlp Gyan.FFmpeg` or `scoop install python yt-dlp ffmpeg`).
+
+```powershell
+git clone https://github.com/mujtaba-jpj/spicetify-local-vault-liquid-glass.git
+cd spicetify-local-vault-liquid-glass
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+**Windows installer flags:**
+- `.\install.ps1 -VaultOnly` (`--vault-only`) — install Local Vault app, extension, and companion only (skip theme)
+- `.\install.ps1 -ThemeOnly` (`--theme-only`) — install Apple Music Liquid Glass Pro theme only
+- `.\install.ps1 -NoTheme` (`--no-theme`) — install theme files without switching your active Spicetify theme
+- `.\install.ps1 -Link` (`--link`) — create directory junctions instead of copying (no admin required)
+- `.\install.ps1 -NoAgent` (`--no-agent`) — skip creating the background logon task for the companion server
+- `.\install.ps1 -InstallDeps` (`--install-deps`) — auto-install missing Python / `yt-dlp` / `ffmpeg` via `winget`
+
+### Option C — Full Suite: Theme + Local Vault (macOS & Linux)
+Requires [Spicetify](https://spicetify.app), Python 3, `yt-dlp`, and `ffmpeg` (`brew install yt-dlp ffmpeg` on macOS, or your distro package manager on Linux).
 
 ```bash
 git clone https://github.com/mujtaba-jpj/spicetify-local-vault-liquid-glass.git
@@ -105,14 +122,22 @@ chmod +x install.sh
 ./install.sh
 ```
 
-**Installer flags:**
+**macOS / Linux installer flags:**
+- `./install.sh --vault-only` — install Local Vault app, extension, and companion only (skip theme)
+- `./install.sh --theme-only` — install Apple Music Liquid Glass Pro theme only
+- `./install.sh --no-theme` — install theme files without switching your active Spicetify theme
 - `./install.sh --link` — symlink files instead of copying (ideal for live edits)
-- `./install.sh --no-theme` — install Local Vault without switching your active Spicetify theme
-- `./install.sh --no-agent` — skip installing the macOS background LaunchAgent (run manually via `local-vault-companion/run.sh`)
+- `./install.sh --no-agent` — skip installing the background service (macOS LaunchAgent / Linux `systemd --user` unit)
 
-> **Setup tip:** In **Spotify → Settings → Your Library → Local Files**, add your Local Vault folder (default: `~/Music/Spotify Local Files`, changeable in Local Vault → Settings).
+> **Setup tip:** In **Spotify → Settings → Your Library → Local Files**, add your Local Vault folder (default: `~/Music/Spotify Local Files` on macOS/Linux, `%USERPROFILE%\Music\Spotify Local Files` on Windows — changeable in Local Vault → Settings).
 
 ### Uninstall / Revert
+**Windows (PowerShell):**
+```powershell
+powershell -ExecutionPolicy Bypass -File .\revert.ps1
+```
+
+**macOS / Linux:**
 ```bash
 ./revert.sh
 ```

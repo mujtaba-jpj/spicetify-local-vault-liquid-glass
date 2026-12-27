@@ -1,0 +1,13 @@
+[Unit]
+Description=Spicetify Local Vault Companion HTTP Server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env bash __RUN_SCRIPT__
+Restart=on-failure
+RestartSec=3
+Environment="PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/snap/bin:/usr/local/bin:/usr/bin:/bin"
+
+[Install]
+WantedBy=default.target
