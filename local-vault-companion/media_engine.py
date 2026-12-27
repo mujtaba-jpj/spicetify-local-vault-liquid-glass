@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from config import ART_CACHE_DIR, AUDIO_EXTENSIONS, CONFIG_DIR, SPOTIFY_NATIVE_EXTENSIONS
+from platform_utils import normalize_path, path_key, popen_cmd, resolve_tool, run_cmd, safe_log
 
 STAGING_DIR = CONFIG_DIR / "staging"
 _SAFE_STAGE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{4,48}$")
@@ -31,9 +32,22 @@ ART_EMBED_MAX_PX = 1000
 ART_EMBED_QUALITY = 2
 MAX_FINISHED_DOWNLOAD_JOBS = 30
 
-YT_DLP_BIN = shutil.which("yt-dlp") or "/opt/homebrew/bin/yt-dlp"
-FFMPEG_BIN = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-FFPROBE_BIN = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
+YT_DLP_PATH = resolve_tool("yt-dlp")
+FFMPEG_PATH = resolve_tool("ffmpeg")
+FFPROBE_PATH = resolve_tool("ffprobe")
+
+YT_DLP_BIN = YT_DLP_PATH or "yt-dlp"
+FFMPEG_BIN = FFMPEG_PATH or "ffmpeg"
+FFPROBE_BIN = FFPROBE_PATH or "ffprobe"
+
+_WINDOWS_RESERVED_NAMES = {
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
 
 JUNK_TITLE_PATTERNS = [
     r"\s*[\(\[]\s*official\s*(music\s*)?(video|audio|visualizer|lyric\s*video|lyrics|hd|4k|mv)\s*[\)\]]",
@@ -46,9 +60,15 @@ JUNK_TITLE_PATTERNS = [
 def sanitize_filename(name: str, max_len: int = 140) -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", name or "").strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = cleaned[:max_len].rstrip(". ")
     if not cleaned or cleaned in {".", ".."}:
-        cleaned = "Untitled"
-    return cleaned[:max_len].rstrip(". ")
+        return "Untitled"
+    # Guard Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9) including with extensions
+    stem_part = cleaned.split(".", 1)[0].rstrip(" ").lower()
+    if stem_part in _WINDOWS_RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
+        cleaned = cleaned[:max_len].rstrip(". ")
+    return cleaned or "Untitled"
 
 
 def clean_track_title(raw_title: str) -> str:
@@ -103,8 +123,12 @@ def detect_tool_versions() -> dict[str, str]:
         ("ffprobe", [FFPROBE_BIN, "-version"]),
     ]:
         try:
-            out = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True, timeout=5)
-            versions[name] = out.splitlines()[0].strip() if out else "unknown"
+            proc = run_cmd(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=5)
+            out = proc.stdout or ""
+            if proc.returncode == 0 and out.strip():
+                versions[name] = out.splitlines()[0].strip()
+            else:
+                versions[name] = "missing"
         except Exception:
             versions[name] = "missing"
     return versions
@@ -281,7 +305,7 @@ def probe_url(url: str, clean_titles: bool = True) -> dict[str, Any]:
         "--flat-playlist",
         url,
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+    proc = run_cmd(cmd, capture_output=True, text=True, timeout=45)
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "Failed to probe URL").strip()
         raise RuntimeError(err.splitlines()[-1] if err else "Failed to probe URL")
@@ -298,7 +322,7 @@ def probe_url(url: str, clean_titles: bool = True) -> dict[str, Any]:
             first_url = entries[0].get("webpage_url") or entries[0].get("url")
             if first_url and str(first_url).startswith("http"):
                 try:
-                    sub_proc = subprocess.run(
+                    sub_proc = run_cmd(
                         [YT_DLP_BIN, "--dump-single-json", "--no-warnings", "--skip-download", first_url],
                         capture_output=True,
                         text=True,
@@ -428,7 +452,8 @@ def probe_url(url: str, clean_titles: bool = True) -> dict[str, Any]:
 
 def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
     """Read tags, technical audio stats, and embedded cover art info using ffprobe."""
-    path = Path(file_path)
+    norm_str = normalize_path(file_path)
+    path = Path(norm_str)
     cmd = [
         FFPROBE_BIN,
         "-v",
@@ -439,7 +464,7 @@ def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
         "-show_streams",
         str(path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    proc = run_cmd(cmd, capture_output=True, text=True, timeout=15)
     if proc.returncode != 0:
         raise RuntimeError(f"ffprobe failed for {path.name}")
 
@@ -521,9 +546,9 @@ def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
 
     st = path.stat()
     return {
-        "path": str(path),
+        "path": norm_str,
         "filename": path.name,
-        "folder": str(path.parent),
+        "folder": normalize_path(path.parent),
         "ext": ext.lstrip("."),
         "spotify_compatible": ext in SPOTIFY_NATIVE_EXTENSIONS,
         "title": title,
@@ -549,7 +574,7 @@ def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
 
 def get_custom_artwork_path(file_path: str | Path) -> Path:
     """Sidecar artwork cache path for formats without attached_pic support (e.g. WAV/AIFF)."""
-    key = hashlib.sha1(str(Path(file_path).resolve()).encode("utf-8")).hexdigest()[:24]
+    key = hashlib.sha1(path_key(file_path, resolve=True).encode("utf-8")).hexdigest()[:24]
     return ART_CACHE_DIR / f"custom-{key}.jpg"
 
 
@@ -669,7 +694,7 @@ def compact_jpeg_image(
             str(int(quality)),
             str(tmp),
         ]
-        proc = subprocess.run(cmd, capture_output=True, timeout=15)
+        proc = run_cmd(cmd, capture_output=True, timeout=15)
         if proc.returncode == 0 and tmp.exists():
             after_size = tmp.stat().st_size
             if 0 < after_size < before_size:
@@ -716,7 +741,7 @@ def extract_full_artwork_temp(file_path: str | Path) -> tuple[Path | None, bool]
         str(ART_EMBED_QUALITY),
         str(tmp_path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, timeout=15)
+    proc = run_cmd(cmd, capture_output=True, timeout=15)
     if proc.returncode == 0 and tmp_path.exists() and tmp_path.stat().st_size > 0:
         return tmp_path, True
 
@@ -756,7 +781,7 @@ def extract_embedded_artwork(file_path: str | Path, track_id: str, mtime_ns: int
         str(ART_THUMB_QUALITY),
         str(tmp_path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, timeout=15)
+    proc = run_cmd(cmd, capture_output=True, timeout=15)
     if proc.returncode == 0 and tmp_path.exists() and tmp_path.stat().st_size > 0:
         os.replace(tmp_path, cache_path)
         return cache_path
@@ -856,7 +881,7 @@ def _prepare_artwork_file(
             str(int(quality)),
             str(out_path),
         ]
-        proc = subprocess.run(cmd, capture_output=True, timeout=20)
+        proc = run_cmd(cmd, capture_output=True, timeout=20)
         if proc.returncode == 0 and out_path.exists() and out_path.stat().st_size > 0:
             return out_path
         out_path.unlink(missing_ok=True)
@@ -1082,7 +1107,7 @@ def write_track_metadata(
             cmd += ["-write_id3v2", "1"]
 
         cmd.append(str(tmp_out))
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        proc = run_cmd(cmd, capture_output=True, text=True, timeout=60)
         if proc.returncode != 0 or not tmp_out.exists():
             raise RuntimeError(f"Metadata update failed: {proc.stderr.strip()}")
 
@@ -1148,7 +1173,7 @@ def convert_audio_file(
         cmd += ["-c:a", "flac", "-compression_level", "5"]
 
     cmd += ["-map_metadata", "0", str(dst)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    proc = run_cmd(cmd, capture_output=True, text=True, timeout=180)
     if proc.returncode != 0 or not dst.exists():
         dst.unlink(missing_ok=True)
         raise RuntimeError(f"Conversion failed: {proc.stderr.strip()}")
@@ -1299,7 +1324,7 @@ def stage_uploaded_audio(
                 str(ART_THUMB_QUALITY),
                 str(art_out),
             ]
-            proc = subprocess.run(cmd, capture_output=True, timeout=15)
+            proc = run_cmd(cmd, capture_output=True, timeout=15)
             if proc.returncode == 0 and art_out.exists() and art_out.stat().st_size > 0:
                 artwork_url = f"/api/import/artwork/{bid}/{stage_id}"
             else:
@@ -1686,13 +1711,15 @@ class DownloadManager:
                     "3",
                     "--retry-sleep",
                     "http:2",
-                    "--ffmpeg-location",
-                    str(Path(FFMPEG_BIN).parent),
+                ]
+                if FFMPEG_BIN and os.path.isabs(FFMPEG_BIN) and os.path.isfile(FFMPEG_BIN):
+                    base_cmd.extend(["--ffmpeg-location", str(Path(FFMPEG_BIN).parent)])
+                base_cmd.extend([
                     "--progress-template",
                     "LVPROG:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
                     "-o",
                     out_template,
-                ]
+                ])
 
                 fmt_choice = job.format_choice
                 fmt_args: list[str]
@@ -1767,7 +1794,7 @@ class DownloadManager:
                         job.progress = 3.0
                         job.message = att_msg
 
-                    proc = subprocess.Popen(
+                    proc = popen_cmd(
                         cmd,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT,
@@ -1854,7 +1881,7 @@ class DownloadManager:
                                 if ai_meta.get("fallback_artwork_url"):
                                     job.fallback_artwork_url = str(ai_meta["fallback_artwork_url"]).strip()
                     except Exception as ai_exc:
-                        print(f"[LocalVault] Post-download AI tag skipped: {ai_exc}", flush=True)
+                        safe_log(f"[LocalVault] Post-download AI tag skipped: {ai_exc}")
 
                 # Move into destination folder with clean filename
                 dest_dir = self._resolve_output_dir(job)

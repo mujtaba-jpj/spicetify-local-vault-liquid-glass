@@ -321,7 +321,7 @@ PROVIDER_DEFAULTS = {
         "model": "gemini-3.5-flash-lite",
     },
     "ollama": {
-        "label": "Ollama (Local Open-Source on Mac)",
+        "label": "Ollama — 100% Local",
         "model": "qwen2.5:7b",
     },
 }
