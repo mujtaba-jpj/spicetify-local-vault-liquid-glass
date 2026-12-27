@@ -49,23 +49,24 @@
       return {
         clarity: ["liquid", "frosted", "clear"].includes(saved.clarity) ? saved.clarity : "liquid",
         aura: saved.aura !== false,
+        hoverVolume: saved.hoverVolume === true,
         playerButtons: normalizePlayerButtons(saved.playerButtons),
       };
     } catch {
-      return { clarity: "liquid", aura: true, playerButtons: normalizePlayerButtons(null) };
+      return { clarity: "liquid", aura: true, hoverVolume: false, playerButtons: normalizePlayerButtons(null) };
     }
   }
 
   // [maxWidth, centerWidth, volumeWidth, rightGap] indexed by visible extra button count (0..5).
-  // Keeps the 3-column grid (1fr | center | 1fr) strictly centered while widening the volume
-  // slider and tightening the capsule when buttons are hidden so both sides stay balanced.
+  // Keeps the 3-column grid (1fr | center | 1fr) strictly centered while tightening the capsule
+  // proportionally when buttons are hidden without over-stretching the volume slider.
   const PLAYER_LAYOUTS = [
-    [696, 260, 148, 0],
-    [716, 264, 126, 2],
-    [740, 268, 106, 2],
-    [768, 272, 90, 2],
-    [796, 276, 74, 0],
-    [828, 276, 66, 0],
+    [624, 260, 96, 0],
+    [660, 264, 92, 2],
+    [698, 268, 86, 2],
+    [738, 272, 82, 2],
+    [784, 276, 74, 0],
+    [818, 276, 66, 0],
   ];
 
   let glassPrefs = loadGlassPrefs();
@@ -77,6 +78,7 @@
     const html = document.documentElement;
     html.dataset.amClarity = glassPrefs.clarity;
     html.dataset.amAura = glassPrefs.aura ? "on" : "off";
+    html.classList.toggle("am-hover-volume", Boolean(glassPrefs.hoverVolume));
     let visibleExtra = 0;
     for (const item of PLAYER_BUTTON_ITEMS) {
       const enabled = Boolean(glassPrefs.playerButtons[item.key]);
@@ -1000,6 +1002,22 @@
       };
       btnGroup.append(row);
     }
+
+    const hoverVolRow = document.createElement("button");
+    hoverVolRow.type = "button";
+    hoverVolRow.className = "am-picker-toggle" + (glassPrefs.hoverVolume ? " active" : "");
+    hoverVolRow.setAttribute("role", "switch");
+    hoverVolRow.setAttribute("aria-checked", String(glassPrefs.hoverVolume));
+    hoverVolRow.innerHTML = `<span>Hover Volume</span><span class="am-switch-pill"><span></span></span>`;
+    hoverVolRow.onclick = (e) => {
+      e.stopPropagation();
+      const nextVal = !glassPrefs.hoverVolume;
+      applyGlassPrefs({ hoverVolume: nextVal });
+      hoverVolRow.classList.toggle("active", nextVal);
+      hoverVolRow.setAttribute("aria-checked", String(nextVal));
+    };
+    btnGroup.append(hoverVolRow);
+
     picker.append(btnGroup);
 
     document.body.append(picker);

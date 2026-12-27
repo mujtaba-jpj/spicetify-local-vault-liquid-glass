@@ -1473,6 +1473,31 @@ html.am-hide-btn-fullscreen.am-hide-btn-miniplayer [data-testid="now-playing-bar
   transition: width 0.24s var(--am-ease), flex-basis 0.24s var(--am-ease);
 }
 
+/* Optional Hover Volume mode (toggled from #am-accent-picker): tuck slider away until hovering/focusing/dragging */
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:not(.DabE0nvIc3U1_SboC5v3):not([style*="--slider-width: 80px"]):not([style*="--slider-width: 100px"]) > div:has(.progress-bar, [data-testid="progress-bar"]),
+html.am-hover-volume [data-testid="now-playing-bar"] :is(.volume-bar__slider-container, .GRePaldGFb3UeyjULrVd, .f6qznX9ZxqApiZY21CjR):not(.XXvketj9of6WScscnAix):not(.BbvskFurY2ErUOMerplg) {
+  flex: 0 0 0px !important;
+  width: 0px !important;
+  min-width: 0px !important;
+  opacity: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+  margin-inline-start: 0 !important;
+  transition: width 0.22s var(--am-ease) 0.16s, flex-basis 0.22s var(--am-ease) 0.16s, opacity 0.16s ease 0.16s, margin-inline-start 0.22s var(--am-ease) 0.16s;
+}
+
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within, :active):not(.DabE0nvIc3U1_SboC5v3):not([style*="--slider-width: 80px"]):not([style*="--slider-width: 100px"]) > div:has(.progress-bar, [data-testid="progress-bar"]),
+html.am-hover-volume [data-testid="now-playing-bar"] [data-testid="volume-bar"]:is(:hover, :focus-within, :active) :is(.volume-bar__slider-container, .GRePaldGFb3UeyjULrVd, .f6qznX9ZxqApiZY21CjR):not(.XXvketj9of6WScscnAix):not(.BbvskFurY2ErUOMerplg) {
+  flex: 0 0 84px !important;
+  width: 84px !important;
+  min-width: 64px !important;
+  opacity: 1 !important;
+  overflow: visible !important;
+  pointer-events: auto !important;
+  margin-inline-start: 4px !important;
+  transition: width 0.22s var(--am-ease) 0s, flex-basis 0.22s var(--am-ease) 0s, opacity 0.16s ease 0s, margin-inline-start 0.22s var(--am-ease) 0s;
+}
+
 [data-testid="now-playing-bar"] .playback-bar,
 [data-testid="now-playing-bar"] .DSUa8XQQdkK79aqNQWKv {
   --playback-bar-grid-gap: 6px !important;
@@ -1627,6 +1652,22 @@ html.am-main-scrolled .main-topBar-container::before {
   backdrop-filter: none !important;
   filter: none !important;
   padding: 5px;
+  overflow-x: hidden !important;
+}
+
+[role="menu"],
+[data-tippy-root] [role="menu"],
+[role="menu"] ul,
+#context-menu > form,
+#sort-and-view-picker {
+  overflow-x: hidden !important;
+}
+
+[role="menu"]::-webkit-scrollbar:horizontal,
+#context-menu *::-webkit-scrollbar:horizontal,
+#am-accent-picker::-webkit-scrollbar:horizontal {
+  height: 0 !important;
+  display: none !important;
 }
 
 [role="menu"]::before,
@@ -1886,6 +1927,11 @@ html.am-main-scrolled .main-topBar-container::before {
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 a:hover {
