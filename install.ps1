@@ -337,8 +337,17 @@ if ($InstallAgent) {
             Write-Host "    Created Startup launcher: $vbsPath"
         }
 
-        # Start immediately in background with zero console flash
-        Start-Process -FilePath $PythonW -ArgumentList $ArgString -WorkingDirectory (Split-Path -Parent $ServerPy) -WindowStyle Hidden
+        # Start immediately in background (via Task Scheduler when registered so closing the shell never stops it)
+        $startedViaTask = $false
+        if ($taskRegistered) {
+            try {
+                Start-ScheduledTask -TaskName $TaskName
+                $startedViaTask = $true
+            } catch {}
+        }
+        if (-not $startedViaTask) {
+            Start-Process -FilePath $PythonW -ArgumentList $ArgString -WorkingDirectory (Split-Path -Parent $ServerPy) -WindowStyle Hidden
+        }
         Write-Host "    Companion background service started (http://127.0.0.1:48721)"
         if ($taskRegistered) {
             Write-Host "    Logs: $LogDir"
