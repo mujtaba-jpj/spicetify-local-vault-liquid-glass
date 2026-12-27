@@ -246,6 +246,7 @@
     const artistMain = mainView?.querySelector("main") || null;
     const isArtistRoute = pathname.startsWith("/artist/") || Boolean(document.querySelector('[data-testid="artist-page"]'));
     let heroUrl = "";
+    let hasBeforeBanner = false;
     if (isArtistRoute) {
       const beforeNode = document.querySelector(".before-scroll-node");
       if (beforeNode) {
@@ -258,10 +259,12 @@
           const extracted = match && (match[1] || match[2] || match[3]);
           if (extracted) {
             heroUrl = extracted;
+            hasBeforeBanner = true;
             break;
           }
           if (el.tagName === "IMG" && el.src && !el.src.includes("equaliser")) {
             heroUrl = el.src;
+            hasBeforeBanner = true;
             break;
           }
         }
@@ -272,6 +275,7 @@
       }
     }
     const hasHeroBanner = Boolean(isArtistRoute && heroUrl && glassPrefs.aura);
+    root.toggle("am-artist-has-banner", Boolean(isArtistRoute && hasBeforeBanner));
     root.toggle("am-hero-banner", hasHeroBanner);
     root.toggle("am-artist-immersive", hasHeroBanner);
     if (hasHeroBanner) {
