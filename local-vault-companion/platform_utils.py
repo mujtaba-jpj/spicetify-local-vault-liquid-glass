@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import datetime
+import locale
 import os
 import shutil
 import stat
@@ -104,6 +105,19 @@ def _apply_subprocess_defaults(kwargs: dict[str, Any]) -> dict[str, Any]:
     if IS_WINDOWS:
         opts["creationflags"] = int(opts.get("creationflags") or 0) | _CREATE_NO_WINDOW
     return opts
+
+
+def decode_process_bytes(data: bytes | str | None) -> str:
+    """Decode subprocess output cleanly: prefer strict UTF-8, fall back to OS codepage (e.g. Windows cp1252)."""
+    if data is None:
+        return ""
+    if isinstance(data, str):
+        return data
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        enc = locale.getpreferredencoding(False) or "cp1252"
+        return data.decode(enc, errors="replace")
 
 
 def run_cmd(cmd: list[str] | tuple[str, ...], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
@@ -461,6 +475,106 @@ def pick_folder(prompt: str = "Choose Spotify Local Files folder") -> str | None
         except Exception:
             pass
     return _pick_folder_tk(clean_prompt)
+
+
+def _pick_file_tk(prompt: str, filetypes: list[tuple[str, str]] | None = None) -> str | None:
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        ft = filetypes or [("Text files", "*.txt"), ("All files", "*.*")]
+        selected = filedialog.askopenfilename(title=prompt, filetypes=ft)
+        root.destroy()
+        if selected:
+            return normalize_path(selected)
+    except Exception:
+        pass
+    return None
+
+
+def pick_file(
+    prompt: str = "Choose cookies.txt file",
+    filetypes: list[tuple[str, str]] | None = None,
+) -> str | None:
+    """Open a native OS file picker dialog (macOS / Windows / Linux)."""
+    clean_prompt = (prompt or "Choose file").replace("\r", " ").replace("\n", " ").strip()
+    ft = filetypes or [("Cookies text files", "*.txt"), ("All files", "*.*")]
+
+    if IS_MACOS:
+        escaped = clean_prompt.replace("\\", "\\\\").replace('"', '\\"')
+        script = f'POSIX path of (choose file with prompt "{escaped}")'
+        try:
+            proc = run_cmd(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
+            if proc.returncode == 0 and proc.stdout.strip():
+                return normalize_path(proc.stdout.strip())
+        except Exception:
+            pass
+        return None
+
+    if IS_WINDOWS:
+        ps_prompt = clean_prompt.replace("'", "''")
+        filter_str = "|".join(f"{label} ({pat})|{pat}" for label, pat in ft).replace("'", "''")
+        ps_script = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$owner = New-Object System.Windows.Forms.Form; "
+            "$owner.TopMost = $true; "
+            "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
+            f"$dlg.Title = '{ps_prompt}'; "
+            f"$dlg.Filter = '{filter_str}'; "
+            "$dlg.CheckFileExists = $true; "
+            "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { "
+            "[Console]::WriteLine($dlg.FileName) }; "
+            "$owner.Dispose(); $dlg.Dispose()"
+        )
+        try:
+            proc = run_cmd(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return normalize_path(proc.stdout.strip().splitlines()[-1].strip())
+            if proc.returncode == 0:
+                return None
+        except Exception:
+            pass
+        return _pick_file_tk(clean_prompt, ft)
+
+    # Linux / other POSIX
+    if shutil.which("zenity"):
+        try:
+            cmd = ["zenity", "--file-selection", f"--title={clean_prompt}"]
+            for label, pat in ft:
+                cmd.append(f"--file-filter={label} | {pat}")
+            proc = run_cmd(cmd, capture_output=True, text=True, timeout=120)
+            if proc.returncode == 0 and proc.stdout.strip():
+                return normalize_path(proc.stdout.strip())
+            return None
+        except Exception:
+            pass
+    if shutil.which("kdialog"):
+        try:
+            pat_filter = " ".join(pat for _label, pat in ft)
+            proc = run_cmd(
+                ["kdialog", "--getopenfilename", str(Path.home()), pat_filter, "--title", clean_prompt],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return normalize_path(proc.stdout.strip())
+            return None
+        except Exception:
+            pass
+    return _pick_file_tk(clean_prompt, ft)
 
 
 def _windows_drive_has_recycle_bin(abs_target: str) -> bool:

@@ -29,6 +29,7 @@ from media_engine import (
     delete_staging_batch,
     detect_tool_versions,
     get_artist_portrait_path,
+    get_preview_audio_path,
     get_staged_artwork,
     probe_url,
     save_artist_portrait,
@@ -45,6 +46,7 @@ from metadata_ai import (
 from platform_utils import (
     close_managed_logs,
     normalize_path,
+    pick_file,
     pick_folder,
     safe_log,
     setup_stdio_logging,
@@ -449,14 +451,15 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
 
             if path.startswith("/api/stream/"):
                 track_id = unquote(path[len("/api/stream/"):])
-                self._serve_audio_stream(track_id)
+                is_preview = query.get("preview", ["0"])[0] == "1"
+                self._serve_audio_stream(track_id, preview=is_preview)
                 return
 
             self._send_error_json("Not found", HTTPStatus.NOT_FOUND)
         except Exception as exc:
             self._send_error_json(str(exc), HTTPStatus.INTERNAL_SERVER_ERROR)
 
-    def _serve_audio_stream(self, track_id: str) -> None:
+    def _serve_audio_stream(self, track_id: str, *, preview: bool = False) -> None:
         track = INDEX.get_track(track_id)
         if not track:
             self._send_error_json("Track not found", HTTPStatus.NOT_FOUND)
@@ -465,11 +468,17 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
         if not file_path.exists():
             self._send_error_json("Audio file missing on disk", HTTPStatus.NOT_FOUND)
             return
+        if preview:
+            file_path = get_preview_audio_path(file_path, track_id, int(track.get("mtime_ns") or 0))
 
         file_size = file_path.stat().st_size
         ctype = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
         if file_path.suffix.lower() == ".m4a":
             ctype = "audio/mp4"
+        elif file_path.suffix.lower() == ".mp3":
+            ctype = "audio/mpeg"
+        elif file_path.suffix.lower() == ".wav":
+            ctype = "audio/wav"
         elif file_path.suffix.lower() == ".flac":
             ctype = "audio/flac"
         elif file_path.suffix.lower() == ".opus":
@@ -516,7 +525,7 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
 
     def do_POST(self) -> None:
@@ -579,10 +588,15 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "path": folder})
                 return
 
+            if path == "/api/pick-file":
+                picked = pick_file(body.get("prompt") or "Choose cookies.txt file")
+                self._send_json({"ok": True, "path": picked})
+                return
+
             if path == "/api/probe":
                 cfg = load_config()
                 url = body.get("url", "")
-                result = probe_url(url, clean_titles=bool(cfg.get("clean_titles", True)))
+                result = probe_url(url, clean_titles=bool(cfg.get("clean_titles", True)), cfg=cfg)
                 self._send_json({"ok": True, "probe": result})
                 return
 

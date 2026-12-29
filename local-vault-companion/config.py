@@ -220,6 +220,19 @@ def _normalize_watched_dirs(download_dir: str, watched_dirs: list[str] | None) -
     return norm_dl, watched_clean
 
 
+VALID_COOKIE_MODES = {"none", "browser", "file"}
+
+
+def _sanitize_cookie_settings(cfg: dict[str, Any]) -> None:
+    mode = str(cfg.get("yt_cookies_mode") or "none").strip().lower()
+    if mode not in VALID_COOKIE_MODES:
+        mode = "none"
+    cfg["yt_cookies_mode"] = mode
+    cfg["yt_cookies_browser"] = str(cfg.get("yt_cookies_browser") or "").strip()
+    raw_file = str(cfg.get("yt_cookies_file") or "").strip()
+    cfg["yt_cookies_file"] = normalize_path(raw_file) if raw_file else ""
+
+
 def default_config() -> dict[str, Any]:
     detected = detect_spotify_local_dirs()
     primary = detected[0] if detected else normalize_path(DEFAULT_DOWNLOAD_DIR)
@@ -234,6 +247,10 @@ def default_config() -> dict[str, Any]:
         "embed_artwork": True,
         "embed_metadata": True,
         "clean_titles": True,
+        # YouTube / yt-dlp authentication cookies (optional)
+        "yt_cookies_mode": "none",  # none | browser | file
+        "yt_cookies_browser": "",   # firefox | chrome | edge | brave | safari | opera | vivaldi | chromium
+        "yt_cookies_file": "",      # path to Netscape cookies.txt
         # AI & Metadata Cleanup settings
         "ai_provider": "auto",  # auto | groq | openrouter | gemini | ollama | none
         "ai_api_key": "",
@@ -277,6 +294,7 @@ def load_config() -> dict[str, Any]:
         if isinstance(raw_aliases, dict):
             base_aliases.update(raw_aliases)
         defaults["artist_aliases"] = _sanitize_aliases(base_aliases)
+        _sanitize_cookie_settings(defaults)
 
         ensure_dirs(defaults)
         return defaults
@@ -293,6 +311,9 @@ def save_config(cfg: dict[str, Any]) -> dict[str, Any]:
             "embed_artwork",
             "embed_metadata",
             "clean_titles",
+            "yt_cookies_mode",
+            "yt_cookies_browser",
+            "yt_cookies_file",
             "ai_provider",
             "ai_api_key",
             "ai_model",
@@ -312,6 +333,7 @@ def save_config(cfg: dict[str, Any]) -> dict[str, Any]:
             current.get("download_dir", ""),
             current.get("watched_dirs", []),
         )
+        _sanitize_cookie_settings(current)
 
         ensure_dirs(current)
         # Atomic write so concurrent HTTP threads can never read a truncated config.json
