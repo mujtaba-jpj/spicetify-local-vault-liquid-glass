@@ -403,6 +403,70 @@ def _pick_folder_tk(prompt: str) -> str | None:
     return None
 
 
+def _windows_tk_python() -> str:
+    """Return a console-capable python.exe sibling when running under headless pythonw.exe.
+
+    `run_cmd()` passes CREATE_NO_WINDOW so no console window flashes, while python.exe
+    keeps stdout pipes working (pythonw.exe suppresses stdout on Windows).
+    """
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe":
+        sibling = exe.with_name("python.exe")
+        if sibling.is_file():
+            return str(sibling)
+    return str(exe)
+
+
+def _pick_folder_tk_subprocess(prompt: str) -> tuple[bool, str | None]:
+    """Open the modern Windows 11 Explorer folder dialog (IFileOpenDialog) via isolated Tk subprocess.
+
+    Returns (succeeded, selected_path). `succeeded=False` means Tk wasn't available so caller can fall back.
+    """
+    script = (
+        "import sys, tkinter as tk; from tkinter import filedialog; "
+        "r = tk.Tk(); r.withdraw(); "
+        "r.attributes('-topmost', True); r.update(); "
+        "p = filedialog.askdirectory(parent=r, title=sys.argv[1], mustexist=True); "
+        "r.destroy(); "
+        "sys.stdout.buffer.write((p or '').encode('utf-8'))"
+    )
+    try:
+        proc = run_cmd([_windows_tk_python(), "-c", script, prompt], capture_output=True, timeout=180)
+        if proc.returncode == 0:
+            selected = decode_process_bytes(proc.stdout).strip()
+            return True, (normalize_path(selected) if selected else None)
+    except Exception:
+        pass
+    return False, None
+
+
+def _pick_file_tk_subprocess(prompt: str, filetypes: list[tuple[str, str]]) -> tuple[bool, str | None]:
+    """Open the modern Windows 11 Explorer file dialog via isolated Tk subprocess."""
+    import json
+
+    script = (
+        "import json, sys, tkinter as tk; from tkinter import filedialog; "
+        "r = tk.Tk(); r.withdraw(); "
+        "r.attributes('-topmost', True); r.update(); "
+        "ft = [tuple(x) for x in json.loads(sys.argv[2])]; "
+        "p = filedialog.askopenfilename(parent=r, title=sys.argv[1], filetypes=ft); "
+        "r.destroy(); "
+        "sys.stdout.buffer.write((p or '').encode('utf-8'))"
+    )
+    try:
+        proc = run_cmd(
+            [_windows_tk_python(), "-c", script, prompt, json.dumps(filetypes)],
+            capture_output=True,
+            timeout=180,
+        )
+        if proc.returncode == 0:
+            selected = decode_process_bytes(proc.stdout).strip()
+            return True, (normalize_path(selected) if selected else None)
+    except Exception:
+        pass
+    return False, None
+
+
 def pick_folder(prompt: str = "Choose Spotify Local Files folder") -> str | None:
     """Open a native OS folder picker dialog (macOS / Windows / Linux)."""
     clean_prompt = (prompt or "Choose Spotify Local Files folder").replace("\r", " ").replace("\n", " ").strip()
@@ -419,6 +483,10 @@ def pick_folder(prompt: str = "Choose Spotify Local Files folder") -> str | None
         return None
 
     if IS_WINDOWS:
+        # Fast modern Explorer folder picker (~0.4s) instead of slow PowerShell + legacy FolderBrowserDialog
+        tk_ok, tk_path = _pick_folder_tk_subprocess(clean_prompt)
+        if tk_ok:
+            return tk_path
         ps_prompt = clean_prompt.replace("'", "''")
         ps_script = (
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
@@ -518,6 +586,9 @@ def pick_file(
         return None
 
     if IS_WINDOWS:
+        tk_ok, tk_path = _pick_file_tk_subprocess(clean_prompt, ft)
+        if tk_ok:
+            return tk_path
         ps_prompt = clean_prompt.replace("'", "''")
         filter_str = "|".join(f"{label} ({pat})|{pat}" for label, pat in ft).replace("'", "''")
         ps_script = (

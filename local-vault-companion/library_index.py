@@ -318,6 +318,34 @@ class LibraryIndex:
         info["id"] = tid
         return info
 
+    def compute_watched_fingerprint(self, watched_dirs: list[str]) -> tuple[tuple[str, int, int], ...]:
+        """Lightweight (path_key, mtime_ns, size) audio file snapshot for background folder watching."""
+        seen: dict[str, tuple[int, int]] = {}
+        for raw_dir in watched_dirs or []:
+            root = Path(normalize_path(raw_dir))
+            if not root.exists() or not root.is_dir():
+                continue
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [
+                    d for d in dirnames if not is_hidden_or_system_dir(os.path.join(dirpath, d))
+                ]
+                for fname in filenames:
+                    if fname.startswith("."):
+                        continue
+                    ext = os.path.splitext(fname)[1].lower()
+                    if ext not in AUDIO_EXTENSIONS:
+                        continue
+                    full = normalize_path(os.path.join(dirpath, fname))
+                    fkey = path_key(full)
+                    if fkey in seen:
+                        continue
+                    try:
+                        st = os.stat(full)
+                        seen[fkey] = (st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        continue
+        return tuple(sorted((k, v[0], v[1]) for k, v in seen.items()))
+
     def scan_directories(self, watched_dirs: list[str], force: bool = False) -> dict[str, int]:
         """Incrementally scan all watched directories for audio files."""
         # Map canonical path_key -> (normalized_path, mtime_ns, size) so Windows case/slash variants never duplicate rows

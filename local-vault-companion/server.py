@@ -177,6 +177,7 @@ DOWNLOADS = DownloadManager(
 TOOL_VERSIONS = detect_tool_versions()
 PLAYBACK_LOGS: list[dict[str, Any]] = []
 _LOG_LOCK = threading.Lock()
+_PICKER_LOCK = threading.Lock()
 
 
 def rotate_log_files(max_bytes: int = 131_072, keep_bytes: int = 32_768) -> dict[str, int]:
@@ -273,6 +274,7 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                         "tools": TOOL_VERSIONS,
                         "download_dir": cfg["download_dir"],
                         "watched_dirs": cfg["watched_dirs"],
+                        "library_version": INDEX._version,
                     }
                 )
                 return
@@ -391,7 +393,7 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                 if query.get("scan", ["0"])[0] == "1":
                     INDEX.scan_directories(cfg["watched_dirs"], force=False)
                 snap = INDEX.get_library_snapshot(cfg["watched_dirs"], aliases=cfg.get("artist_aliases"))
-                self._send_json({"ok": True, **snap})
+                self._send_json({"ok": True, "library_version": INDEX._version, **snap})
                 return
 
             if path.startswith("/api/import/artwork/"):
@@ -584,12 +586,24 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/pick-folder":
-                folder = pick_folder(body.get("prompt") or "Choose Spotify Local Files folder")
+                if not _PICKER_LOCK.acquire(blocking=False):
+                    self._send_error_json("A folder picker is already open", HTTPStatus.CONFLICT)
+                    return
+                try:
+                    folder = pick_folder(body.get("prompt") or "Choose Spotify Local Files folder")
+                finally:
+                    _PICKER_LOCK.release()
                 self._send_json({"ok": True, "path": folder})
                 return
 
             if path == "/api/pick-file":
-                picked = pick_file(body.get("prompt") or "Choose cookies.txt file")
+                if not _PICKER_LOCK.acquire(blocking=False):
+                    self._send_error_json("A file picker is already open", HTTPStatus.CONFLICT)
+                    return
+                try:
+                    picked = pick_file(body.get("prompt") or "Choose cookies.txt file")
+                finally:
+                    _PICKER_LOCK.release()
                 self._send_json({"ok": True, "path": picked})
                 return
 
@@ -974,7 +988,39 @@ def main(argv: list[str] | None = None) -> None:
         except Exception as exc:
             safe_log(f"[LocalVault] Initial scan error: {exc}", lock=_LOG_LOCK)
 
+    watcher_stop = threading.Event()
+
+    def _folder_watcher() -> None:
+        last_fp: tuple[tuple[str, int, int], ...] | None = None
+        # Wait briefly so initial startup scan finishes before watching deltas
+        if watcher_stop.wait(4.0):
+            return
+        while not watcher_stop.is_set():
+            try:
+                cur_cfg = load_config()
+                w_dirs = cur_cfg.get("watched_dirs") or []
+                fp = INDEX.compute_watched_fingerprint(w_dirs)
+                if last_fp is None:
+                    last_fp = fp
+                elif fp != last_fp:
+                    # Debounce ~0.8s so multi-file Finder/Explorer copies finish writing
+                    if watcher_stop.wait(0.8):
+                        break
+                    cur_cfg = load_config()
+                    w_dirs = cur_cfg.get("watched_dirs") or []
+                    fp2 = INDEX.compute_watched_fingerprint(w_dirs)
+                    last_fp = fp2
+                    stats = INDEX.scan_directories(w_dirs, force=False)
+                    if stats.get("added") or stats.get("updated") or stats.get("removed"):
+                        safe_log(f"[LocalVault] Auto-scan detected changes: {stats}", lock=_LOG_LOCK)
+                        if stats.get("added") or stats.get("updated"):
+                            INDEX.sync_all_albums_artwork(only_missing=True)
+            except Exception as exc:
+                safe_log(f"[LocalVault] Folder watcher error: {exc}", lock=_LOG_LOCK)
+            watcher_stop.wait(3.0)
+
     threading.Thread(target=_initial_scan, daemon=True).start()
+    threading.Thread(target=_folder_watcher, daemon=True).start()
 
     server = QuietThreadingHTTPServer((host, port), LocalVaultHandler)
     safe_log(f"[LocalVault] Companion listening on http://{host}:{port}", lock=_LOG_LOCK)
@@ -983,6 +1029,7 @@ def main(argv: list[str] | None = None) -> None:
 
     def _shutdown(_sig: int, _frame: Any) -> None:
         # Never write to stdout inside a signal handler (avoids _enter_buffered_busy fatal error)
+        watcher_stop.set()
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGINT, _shutdown)
@@ -991,6 +1038,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         server.serve_forever()
     finally:
+        watcher_stop.set()
         server.server_close()
         safe_log("[LocalVault] Shutdown complete.", lock=_LOG_LOCK)
         close_managed_logs()

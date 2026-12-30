@@ -1682,7 +1682,8 @@ html.am-main-scrolled .main-topBar-container::before {
 
 #hover-or-focus-tooltip:not(.main-contextMenu-tippy *),
 [data-tippy-root] > div:not([id]):not([style*="contents"]),
-.notistack-Snackbar [role="alert"] > div {
+.notistack-Snackbar [role="alert"]:not(.notistack-MuiContent) > div,
+.notistack-Snackbar .notistack-MuiContent {
   background-color: var(--am-glass-sheet) !important;
   background-image: var(--am-sheen) !important;
   -webkit-backdrop-filter: var(--am-blur-sheet);
@@ -1697,13 +1698,41 @@ html.am-main-scrolled .main-topBar-container::before {
   border-radius: var(--am-radius-s) !important;
 }
 
-.notistack-Snackbar [role="alert"] > div {
+.notistack-Snackbar [role="alert"]:not(.notistack-MuiContent) > div,
+.notistack-Snackbar .notistack-MuiContent {
   border-radius: var(--am-radius-l) !important;
+}
+
+.notistack-Snackbar .notistack-MuiContent {
+  padding: 10px 16px !important;
+  font-weight: 500;
+}
+
+.notistack-Snackbar .notistack-MuiContent > div {
+  background: transparent !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 8px;
+}
+
+.notistack-Snackbar .notistack-MuiContent-error {
+  border-color: rgba(255, 59, 48, 0.38) !important;
+}
+
+.notistack-Snackbar .notistack-MuiContent-error svg {
+  color: #ff3b30 !important;
+  fill: currentColor !important;
+  flex-shrink: 0;
 }
 
 #hover-or-focus-tooltip *,
 [data-tippy-root] > div:not([id]):not([style*="contents"]) *,
-.notistack-Snackbar [role="alert"] > div * {
+.notistack-Snackbar [role="alert"]:not(.notistack-MuiContent) > div *,
+.notistack-Snackbar .notistack-MuiContent > div {
   color: inherit !important;
 }
 

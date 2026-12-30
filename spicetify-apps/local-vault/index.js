@@ -3835,6 +3835,8 @@
     const [storageStats, setStorageStats] = React.useState(null);
     const [cleaningStorage, setCleaningStorage] = React.useState(false);
     const [cleanMsg, setCleanMsg] = React.useState("");
+    const [picking, setPicking] = React.useState(null); // "download" | "watched" | "cookies" | null
+    const [manualWatchedDir, setManualWatchedDir] = React.useState("");
     const [busy, setBusy] = React.useState(false);
 
     React.useEffect(() => {
@@ -3867,7 +3869,20 @@
       }
     }
 
+    function appendWatchedDir(dirPath) {
+      const clean = String(dirPath || "").trim().replace(/^["']|["']$/g, "");
+      if (!clean) return false;
+      const key = clean.replace(/[\\/]+$/, "").toLowerCase();
+      if (watchedDirs.some((d) => String(d || "").replace(/[\\/]+$/, "").toLowerCase() === key)) {
+        return false;
+      }
+      setWatchedDirs([...watchedDirs, clean]);
+      return true;
+    }
+
     async function pickPrimaryFolder() {
+      if (picking) return;
+      setPicking("download");
       try {
         const res = await api("/api/pick-folder", {
           method: "POST",
@@ -3875,26 +3890,41 @@
         });
         if (res.path) {
           setDownloadDir(res.path);
-          if (!watchedDirs.includes(res.path)) setWatchedDirs([res.path, ...watchedDirs]);
+          appendWatchedDir(res.path);
         }
       } catch (err) {
         notify(err.message, true);
+      } finally {
+        setPicking(null);
       }
     }
 
     async function addWatchedFolder() {
+      if (picking) return;
+      setPicking("watched");
       try {
         const res = await api("/api/pick-folder", {
           method: "POST",
           body: JSON.stringify({ prompt: "Add a local music folder to watch" }),
         });
-        if (res.path && !watchedDirs.includes(res.path)) setWatchedDirs([...watchedDirs, res.path]);
+        if (res.path) appendWatchedDir(res.path);
       } catch (err) {
         notify(err.message, true);
+      } finally {
+        setPicking(null);
       }
     }
 
+    function addManualWatchedFolder() {
+      const clean = manualWatchedDir.trim().replace(/^["']|["']$/g, "");
+      if (!clean) return;
+      appendWatchedDir(clean);
+      setManualWatchedDir("");
+    }
+
     async function pickCookiesFile() {
+      if (picking) return;
+      setPicking("cookies");
       try {
         const res = await api("/api/pick-file", {
           method: "POST",
@@ -3903,6 +3933,8 @@
         if (res.path) setYtCookiesFile(res.path);
       } catch (err) {
         notify(err.message, true);
+      } finally {
+        setPicking(null);
       }
     }
 
@@ -4040,7 +4072,7 @@
               "div",
               { style: { display: "flex", gap: 8 } },
               h("input", { className: "lv-input", value: downloadDir, onChange: (e) => setDownloadDir(e.target.value) }),
-              h("button", { className: "lv-btn", onClick: pickPrimaryFolder }, "Choose…")
+              h("button", { type: "button", className: "lv-btn", disabled: Boolean(picking), onClick: pickPrimaryFolder }, picking === "download" ? "Opening…" : "Choose…")
             )
           ),
           h(
@@ -4049,12 +4081,12 @@
             h(
               "div",
               { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 } },
-              h("label", { style: { margin: 0 } }, "Watched Folders"),
-              h("button", { className: "lv-btn lv-btn-sm", onClick: addWatchedFolder }, "+ Add")
+              h("label", { style: { margin: 0 } }, "Watched Folders (auto-scanned recursively)"),
+              h("button", { type: "button", className: "lv-btn lv-btn-sm", disabled: Boolean(picking), onClick: addWatchedFolder }, picking === "watched" ? "Opening…" : "+ Browse…")
             ),
             h(
               "div",
-              { style: { display: "flex", flexDirection: "column", gap: 6 } },
+              { style: { display: "flex", flexDirection: "column", gap: 6, marginBottom: 8 } },
               watchedDirs.map((dir) =>
                 h(
                   "div",
@@ -4073,9 +4105,26 @@
                   },
                   h("span", { className: "lv-truncate" }, dir),
                   watchedDirs.length > 1 &&
-                    h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost lv-btn-danger", onClick: () => setWatchedDirs(watchedDirs.filter((d) => d !== dir)) }, "Remove")
+                    h("button", { type: "button", className: "lv-btn lv-btn-sm lv-btn-ghost lv-btn-danger", onClick: () => setWatchedDirs(watchedDirs.filter((d) => d !== dir)) }, "Remove")
                 )
               )
+            ),
+            h(
+              "div",
+              { style: { display: "flex", gap: 8 } },
+              h("input", {
+                className: "lv-input",
+                placeholder: "Or paste a folder path to watch (e.g. E:\\Rayan\\Music)…",
+                value: manualWatchedDir,
+                onChange: (e) => setManualWatchedDir(e.target.value),
+                onKeyDown: (e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addManualWatchedFolder();
+                  }
+                },
+              }),
+              h("button", { type: "button", className: "lv-btn lv-btn-sm", disabled: !manualWatchedDir.trim(), onClick: addManualWatchedFolder }, "Add")
             )
           ),
           h(
@@ -4122,7 +4171,7 @@
                     value: ytCookiesFile,
                     onChange: (e) => setYtCookiesFile(e.target.value),
                   }),
-                  h("button", { type: "button", className: "lv-btn", onClick: pickCookiesFile }, "Choose…")
+                  h("button", { type: "button", className: "lv-btn", disabled: Boolean(picking), onClick: pickCookiesFile }, picking === "cookies" ? "Opening…" : "Choose…")
                 )
               )
           ),
@@ -4847,6 +4896,9 @@
       };
     }, []);
 
+    const lastLibVerRef = React.useRef(null);
+    const lastFocusCheckRef = React.useRef(0);
+
     const refreshLibrary = React.useCallback(async (forceScan = false) => {
       try {
         const [libRes, spItems] = await Promise.all([
@@ -4855,6 +4907,7 @@
             : api("/api/library"),
           loadSpotifyLocalIndex(),
         ]);
+        if (typeof libRes.library_version === "number") lastLibVerRef.current = libRes.library_version;
         setLibrary(libRes);
         writeCachedLibrary(libRes);
         setSpotifyItems(spItems);
@@ -4874,6 +4927,7 @@
         ]);
         const nextJobs = dRes.jobs || [];
         prevDoneRef.current = nextJobs.filter((j) => j.status === "completed").length;
+        if (typeof libRes.library_version === "number") lastLibVerRef.current = libRes.library_version;
         setOnline(true);
         setConfig(cRes.config);
         setSelectedFormat(cRes.config?.default_format || "best_spotify");
@@ -4889,6 +4943,32 @@
     React.useEffect(() => {
       checkConnection();
     }, [checkConnection]);
+
+    // Sync automatically when returning to Spotify after background folder watcher indexes new files (zero idle polling)
+    React.useEffect(() => {
+      if (!online) return;
+      const checkForWatcherUpdates = async () => {
+        if (document.visibilityState === "hidden") return;
+        const now = Date.now();
+        if (now - lastFocusCheckRef.current < 2500) return;
+        lastFocusCheckRef.current = now;
+        try {
+          const hRes = await api("/api/health");
+          if (typeof hRes.library_version === "number" && lastLibVerRef.current !== null && hRes.library_version !== lastLibVerRef.current) {
+            refreshLibrary(false);
+          }
+        } catch {}
+      };
+      const onVis = () => {
+        if (document.visibilityState === "visible") checkForWatcherUpdates();
+      };
+      window.addEventListener("focus", checkForWatcherUpdates);
+      document.addEventListener("visibilitychange", onVis);
+      return () => {
+        window.removeEventListener("focus", checkForWatcherUpdates);
+        document.removeEventListener("visibilitychange", onVis);
+      };
+    }, [online, refreshLibrary]);
 
     React.useEffect(() => {
       if (online && window.__LOCAL_VAULT_PENDING_URL__) {

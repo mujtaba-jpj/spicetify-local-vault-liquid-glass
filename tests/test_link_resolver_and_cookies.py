@@ -14,6 +14,7 @@ if str(COMPANION_DIR) not in sys.path:
     sys.path.insert(0, str(COMPANION_DIR))
 
 import config  # noqa: E402
+import library_index  # noqa: E402
 import link_resolver  # noqa: E402
 import media_engine  # noqa: E402
 import platform_utils  # noqa: E402
@@ -270,6 +271,36 @@ class TestLinkResolver(unittest.TestCase):
             mp3_file.write_bytes(b"ID3test")
             out = media_engine.get_preview_audio_path(mp3_file, "tid1", 12345)
             self.assertEqual(out, mp3_file)
+
+    def test_watched_fingerprint_deduplicates_nested_dirs_and_detects_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Music"
+            sub = root / "Spotify Local"
+            album = root / "Kanye West" / "Yandhi"
+            sub.mkdir(parents=True)
+            album.mkdir(parents=True)
+            (sub / "01 - Novacane.m4a").write_bytes(b"m4a-data")
+            (album / "01 The Storm.mp3").write_bytes(b"mp3-data")
+            (album / "cover.jpg").write_bytes(b"not-audio")
+
+            idx = library_index.LibraryIndex(db_path=Path(tmp) / "test.db")
+            fp1 = idx.compute_watched_fingerprint([str(sub), str(root)])
+            self.assertEqual(len(fp1), 2)
+
+            # Adding a new audio file changes fingerprint immediately
+            (album / "02 New Body.mp3").write_bytes(b"mp3-data-2")
+            fp2 = idx.compute_watched_fingerprint([str(sub), str(root)])
+            self.assertEqual(len(fp2), 3)
+            self.assertNotEqual(fp1, fp2)
+
+    def test_windows_tk_python_prefers_console_sibling_for_pythonw(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            py = Path(tmp) / "python.exe"
+            pyw = Path(tmp) / "pythonw.exe"
+            py.write_bytes(b"")
+            pyw.write_bytes(b"")
+            with mock.patch.object(platform_utils.sys, "executable", str(pyw)):
+                self.assertEqual(platform_utils._windows_tk_python(), str(py))
 
 
 if __name__ == "__main__":
