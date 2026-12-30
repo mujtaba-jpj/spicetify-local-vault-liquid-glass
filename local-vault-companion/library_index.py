@@ -8,9 +8,10 @@ import os
 import re
 import shutil
 import sqlite3
-import subprocess
+import stat
 import threading
 import time
+import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -18,7 +19,26 @@ from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import quote
 
-from config import ART_CACHE_DIR, AUDIO_EXTENSIONS, CONFIG_DIR, CONFIG_FILE, DB_FILE, SPOTIFY_NATIVE_EXTENSIONS, load_config, save_config
+from config import (
+    ART_CACHE_DIR,
+    AUDIO_EXTENSIONS,
+    CONFIG_DIR,
+    CONFIG_FILE,
+    DB_FILE,
+    DEFAULT_DOWNLOAD_DIR,
+    SPOTIFY_NATIVE_EXTENSIONS,
+    load_config,
+    save_config,
+)
+from platform_utils import (
+    IS_WINDOWS,
+    is_hidden_or_system_dir,
+    move_to_trash,
+    normalize_path,
+    path_key,
+    reveal_in_file_manager,
+    safe_log,
+)
 from media_engine import (
     STAGING_DIR,
     compact_jpeg_image,
@@ -77,7 +97,61 @@ def _norm_album_key(name: str | None) -> str:
 
 
 def track_id_for_path(path: str) -> str:
-    return hashlib.sha1(path.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha1(path_key(path).encode("utf-8")).hexdigest()[:16]
+
+
+_PRUNABLE_JUNK_FILES = {".ds_store", "thumbs.db", "desktop.ini"}
+
+
+def _clamp_organize_path(
+    base: Path,
+    artist_dir: str,
+    album_dir: str,
+    track_prefix: str,
+    title_stem: str,
+    ext: str,
+    max_path: int = 240,
+    *,
+    windows_compat: bool | None = None,
+) -> tuple[str, str, str]:
+    """Clamp artist/album/filename segments for Windows MAX_PATH headroom without splitting albums.
+
+    Artist and album folder caps depend ONLY on `base` (never on individual track title length),
+    so every track of the same album always lands in the exact same folder.
+    """
+    a_dir = artist_dir or "Unknown Artist"
+    alb_dir = album_dir or "Singles"
+    t_stem = title_stem or "Untitled"
+
+    apply_win = IS_WINDOWS if windows_compat is None else windows_compat
+    if not apply_win:
+        return a_dir, alb_dir, f"{track_prefix}{t_stem}{ext}"
+
+    base_len = len(str(base))
+    # Always reserve deterministic folder caps independent of track title length
+    min_file_budget = 64
+    dir_budget = max(24, max_path - base_len - 3 - min_file_budget)
+    a_cap = max(12, min(64, dir_budget // 2))
+    b_cap = max(12, min(64, dir_budget - a_cap))
+
+    if len(a_dir) > a_cap:
+        a_dir = sanitize_filename(a_dir, max_len=a_cap, windows_compat=True)
+    if len(alb_dir) > b_cap:
+        alb_dir = sanitize_filename(alb_dir, max_len=b_cap, windows_compat=True)
+
+    # Now trim ONLY the track title stem to fit the remaining path budget
+    max_stem_len = max(8, max_path - base_len - 3 - len(a_dir) - len(alb_dir) - len(track_prefix) - len(ext))
+    if len(t_stem) > max_stem_len:
+        t_stem = sanitize_filename(t_stem, max_len=max_stem_len, windows_compat=True)
+
+    # Final safety trim on stem only (preserves identical artist/album folders across the album)
+    def _total_len(t: str) -> int:
+        return base_len + 3 + len(a_dir) + len(alb_dir) + len(track_prefix) + len(t) + len(ext)
+
+    while _total_len(t_stem) > max_path and len(t_stem) > 8:
+        t_stem = t_stem[:-1].rstrip(". ")
+
+    return a_dir, alb_dir, f"{track_prefix}{t_stem}{ext}"
 
 
 class LibraryIndex:
@@ -158,7 +232,13 @@ class LibraryIndex:
             conn.commit()
 
     def _upsert_track(self, conn: sqlite3.Connection, info: dict[str, Any]) -> str:
-        tid = track_id_for_path(info["path"])
+        norm_path = normalize_path(info["path"])
+        norm_folder = normalize_path(info.get("folder") or str(Path(norm_path).parent))
+        tid = track_id_for_path(norm_path)
+        # Ensure Windows case-variant rows with the same canonical ID don't collide on UNIQUE(path)
+        existing_id = conn.execute("SELECT path FROM tracks WHERE id = ?", (tid,)).fetchone()
+        if existing_id and existing_id["path"] != norm_path:
+            conn.execute("DELETE FROM tracks WHERE id = ?", (tid,))
         conn.execute(
             """
             INSERT INTO tracks (
@@ -199,9 +279,9 @@ class LibraryIndex:
             """,
             (
                 tid,
-                info["path"],
+                norm_path,
                 info["filename"],
-                info["folder"],
+                norm_folder,
                 info["ext"],
                 1 if info["spotify_compatible"] else 0,
                 info["title"],
@@ -227,7 +307,7 @@ class LibraryIndex:
         return tid
 
     def index_single_file(self, file_path: str | Path) -> dict[str, Any] | None:
-        path = Path(file_path).expanduser()
+        path = Path(normalize_path(file_path))
         if not path.exists() or path.suffix.lower() not in AUDIO_EXTENSIONS:
             return None
         info = probe_audio_file(path)
@@ -238,26 +318,60 @@ class LibraryIndex:
         info["id"] = tid
         return info
 
-    def scan_directories(self, watched_dirs: list[str], force: bool = False) -> dict[str, int]:
-        """Incrementally scan all watched directories for audio files."""
-        discovered: dict[str, tuple[int, int]] = {}
-        for raw_dir in watched_dirs:
-            root = Path(raw_dir).expanduser()
+    def compute_watched_fingerprint(self, watched_dirs: list[str]) -> tuple[tuple[str, int, int], ...]:
+        """Lightweight (path_key, mtime_ns, size) audio file snapshot for background folder watching."""
+        seen: dict[str, tuple[int, int]] = {}
+        for raw_dir in watched_dirs or []:
+            root = Path(normalize_path(raw_dir))
             if not root.exists() or not root.is_dir():
                 continue
             for dirpath, dirnames, filenames in os.walk(root):
-                # Skip hidden / macOS metadata directories
-                dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "__MACOSX"]
+                dirnames[:] = [
+                    d for d in dirnames if not is_hidden_or_system_dir(os.path.join(dirpath, d))
+                ]
                 for fname in filenames:
                     if fname.startswith("."):
                         continue
                     ext = os.path.splitext(fname)[1].lower()
                     if ext not in AUDIO_EXTENSIONS:
                         continue
-                    full = os.path.join(dirpath, fname)
+                    full = normalize_path(os.path.join(dirpath, fname))
+                    fkey = path_key(full)
+                    if fkey in seen:
+                        continue
                     try:
                         st = os.stat(full)
-                        discovered[full] = (st.st_mtime_ns, st.st_size)
+                        seen[fkey] = (st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        continue
+        return tuple(sorted((k, v[0], v[1]) for k, v in seen.items()))
+
+    def scan_directories(self, watched_dirs: list[str], force: bool = False) -> dict[str, int]:
+        """Incrementally scan all watched directories for audio files."""
+        # Map canonical path_key -> (normalized_path, mtime_ns, size) so Windows case/slash variants never duplicate rows
+        discovered: dict[str, tuple[str, int, int]] = {}
+        for raw_dir in watched_dirs:
+            root = Path(normalize_path(raw_dir))
+            if not root.exists() or not root.is_dir():
+                continue
+            for dirpath, dirnames, filenames in os.walk(root):
+                # Skip dotfiles, macOS metadata, Windows $RECYCLE.BIN / System Volume Information / HIDDEN+SYSTEM dirs
+                dirnames[:] = [
+                    d for d in dirnames if not is_hidden_or_system_dir(os.path.join(dirpath, d))
+                ]
+                for fname in filenames:
+                    if fname.startswith("."):
+                        continue
+                    ext = os.path.splitext(fname)[1].lower()
+                    if ext not in AUDIO_EXTENSIONS:
+                        continue
+                    full = normalize_path(os.path.join(dirpath, fname))
+                    fkey = path_key(full)
+                    if fkey in discovered:
+                        continue
+                    try:
+                        st = os.stat(full)
+                        discovered[fkey] = (full, st.st_mtime_ns, st.st_size)
                     except OSError:
                         continue
 
@@ -266,38 +380,51 @@ class LibraryIndex:
         removed = 0
 
         with self._lock, self._connect() as conn:
-            existing = {
-                row["path"]: (row["mtime_ns"], row["size"])
-                for row in conn.execute("SELECT path, mtime_ns, size FROM tracks")
-            }
+            existing_by_key: dict[str, tuple[str, int, int]] = {}
+            duplicate_db_paths: list[str] = []
+            for row in conn.execute("SELECT path, mtime_ns, size FROM tracks"):
+                ek = path_key(row["path"])
+                if ek in existing_by_key:
+                    duplicate_db_paths.append(row["path"])
+                else:
+                    existing_by_key[ek] = (row["path"], row["mtime_ns"], row["size"])
+
+            if duplicate_db_paths:
+                conn.executemany("DELETE FROM tracks WHERE path = ?", [(p,) for p in duplicate_db_paths])
+                removed += len(duplicate_db_paths)
 
             # Remove stale entries no longer on disk or outside watched dirs
-            stale = [p for p in existing if p not in discovered]
-            if stale:
-                conn.executemany("DELETE FROM tracks WHERE path = ?", [(p,) for p in stale])
-                removed = len(stale)
+            stale_paths = [db_path for ek, (db_path, _mt, _sz) in existing_by_key.items() if ek not in discovered]
+            if stale_paths:
+                conn.executemany("DELETE FROM tracks WHERE path = ?", [(p,) for p in stale_paths])
+                removed += len(stale_paths)
 
             # Probe new or modified files concurrently (~5x faster on full rescans)
-            to_probe = []
-            for path_str, sig in discovered.items():
-                if force or path_str not in existing or existing[path_str] != sig:
-                    to_probe.append(path_str)
+            to_probe: list[tuple[str, str]] = []
+            for fkey, (norm_path, mtime_ns, fsize) in discovered.items():
+                ex = existing_by_key.get(fkey)
+                if force or ex is None or (ex[1], ex[2]) != (mtime_ns, fsize) or ex[0] != norm_path:
+                    to_probe.append((fkey, norm_path))
 
             if to_probe:
-                def _safe_probe(p: str) -> tuple[str, dict[str, Any] | None]:
+                def _safe_probe(item: tuple[str, str]) -> tuple[str, str, dict[str, Any] | None]:
+                    fk, p = item
                     try:
-                        return p, probe_audio_file(p)
+                        return fk, p, probe_audio_file(p)
                     except Exception:
-                        return p, None
+                        return fk, p, None
 
                 with ThreadPoolExecutor(max_workers=6) as pool:
                     probed = list(pool.map(_safe_probe, to_probe))
 
-                for path_str, info in probed:
+                for fkey, _path_str, info in probed:
                     if not info:
                         continue
+                    ex = existing_by_key.get(fkey)
+                    if ex is not None and ex[0] != info["path"]:
+                        conn.execute("DELETE FROM tracks WHERE path = ?", (ex[0],))
                     self._upsert_track(conn, info)
-                    if path_str in existing:
+                    if fkey in existing_by_key:
                         updated += 1
                     else:
                         added += 1
@@ -578,9 +705,10 @@ class LibraryIndex:
         if aliases is None:
             aliases = load_config().get("artist_aliases") or {}
 
+        norm_watched = [normalize_path(d) for d in watched_dirs]
         cache_key = (
             self._version,
-            tuple(watched_dirs),
+            tuple(path_key(d) for d in norm_watched),
             tuple(sorted(aliases.items())),
         )
         with self._lock:
@@ -946,13 +1074,17 @@ class LibraryIndex:
             )
         artists.sort(key=lambda a: (-a["track_count"], a["name"].lower()))
 
-        # Folders summary
+        # Folders summary (deduplicated via path_key so Windows case variants merge cleanly)
         folder_counts: dict[str, int] = defaultdict(int)
+        folder_display: dict[str, str] = {}
         for t in tracks:
-            folder_counts[t["folder"]] += 1
+            f_norm = normalize_path(t["folder"])
+            f_key = path_key(f_norm)
+            folder_counts[f_key] += 1
+            folder_display.setdefault(f_key, f_norm)
         folders = [
-            {"path": p, "name": Path(p).name or p, "track_count": c}
-            for p, c in sorted(folder_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))
+            {"path": folder_display[fk], "name": Path(folder_display[fk]).name or folder_display[fk], "track_count": c}
+            for fk, c in sorted(folder_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))
         ]
 
         # Smart duplicates & artist merge suggestions
@@ -986,7 +1118,7 @@ class LibraryIndex:
             "duplicates": duplicates,
             "artist_merge_suggestions": merge_suggestions,
             "album_merge_suggestions": album_merge_suggestions,
-            "watched_dirs": watched_dirs,
+            "watched_dirs": norm_watched,
             "stats": {
                 "track_count": len(tracks),
                 "album_count": len(albums),
@@ -1561,28 +1693,71 @@ class LibraryIndex:
                 album_dir = "Singles"
 
             title_stem = sanitize_filename(row["title"] or src.stem)
-            if row["track_number"]:
-                fname = f"{int(row['track_number']):02d} - {title_stem}{src.suffix.lower()}"
-            else:
-                fname = f"{title_stem}{src.suffix.lower()}"
+            track_prefix = f"{int(row['track_number']):02d} - " if row["track_number"] else ""
+            ext = src.suffix.lower()
+            artist_dir, album_dir, fname = _clamp_organize_path(
+                base,
+                artist_dir,
+                album_dir,
+                track_prefix,
+                title_stem,
+                ext,
+            )
 
             dst_dir = base / artist_dir / album_dir
             dst_dir.mkdir(parents=True, exist_ok=True)
             dst = dst_dir / fname
 
-            if dst.resolve() == src.resolve():
+            # Compare lexical desired path against actual on-disk path and check os.path.samefile
+            # so case-only renames work on both NTFS and case-insensitive APFS/SMB.
+            src_actual = normalize_path(src.resolve())
+            dst_desired = normalize_path(dst)
+            if dst_desired == src_actual:
                 skipped += 1
                 continue
+
+            is_same_file = False
             if dst.exists():
+                try:
+                    is_same_file = os.path.samefile(src, dst)
+                except OSError:
+                    is_same_file = False
+
+            if is_same_file and dst.name == Path(src_actual).name:
+                # Only an existing parent directory's case differed; filename itself is already exact
+                skipped += 1
+                continue
+            if not is_same_file and dst.exists():
                 dst = dst_dir / f"{dst.stem} ({row['id'][:4]}){dst.suffix}"
 
+            dst_existed_before = dst.exists()
             try:
                 old_custom_art = get_custom_artwork_path(src)
                 src_parent = src.parent.resolve()
-                shutil.move(str(src), str(dst))
+                if is_same_file:
+                    # Two-step rename ensures NTFS/APFS updates filename casing reliably
+                    tmp_path = src.with_name(f".lv_case_{uuid.uuid4().hex[:8]}{src.suffix}")
+                    os.replace(str(src), str(tmp_path))
+                    try:
+                        shutil.move(str(tmp_path), str(dst))
+                    except Exception:
+                        if tmp_path.exists() and not src.exists():
+                            os.replace(str(tmp_path), str(src))
+                        raise
+                else:
+                    try:
+                        shutil.move(str(src), str(dst))
+                    except Exception:
+                        # Clean up partial/orphan target only if it did not exist prior to this move
+                        if not dst_existed_before and src.exists() and dst.exists():
+                            try:
+                                dst.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                        raise
                 if old_custom_art.exists() and old_custom_art.stat().st_size > 0:
                     new_custom_art = get_custom_artwork_path(dst)
-                    if old_custom_art != new_custom_art:
+                    if path_key(old_custom_art) != path_key(new_custom_art):
                         shutil.move(str(old_custom_art), str(new_custom_art))
                 moved_ops.append((row["id"], dst))
                 touched_dirs.add(src_parent)
@@ -1609,17 +1784,26 @@ class LibraryIndex:
                 conn.commit()
                 self._invalidate_cache()
 
-            # Prune empty directories left behind inside base_dir
+            # Prune empty directories left behind inside base_dir (including OS junk like .DS_Store, Thumbs.db, read-only desktop.ini)
             for d in sorted(touched_dirs, key=lambda p: len(p.parts), reverse=True):
                 cur = d
                 while cur != base and base in cur.parents:
                     try:
-                        entries = [p for p in cur.iterdir() if p.name != ".DS_Store"]
-                        if entries:
+                        all_entries = list(cur.iterdir())
+                        non_junk = [p for p in all_entries if p.name.lower() not in _PRUNABLE_JUNK_FILES]
+                        if non_junk:
                             break
-                        ds = cur / ".DS_Store"
-                        if ds.exists():
-                            ds.unlink(missing_ok=True)
+                        for junk in all_entries:
+                            try:
+                                os.chmod(junk, stat.S_IWRITE | stat.S_IREAD)
+                            except OSError:
+                                pass
+                            junk.unlink(missing_ok=True)
+                        if IS_WINDOWS:
+                            try:
+                                os.chmod(cur, stat.S_IWRITE | stat.S_IREAD)
+                            except OSError:
+                                pass
                         cur.rmdir()
                         cur = cur.parent
                     except OSError:
@@ -1628,21 +1812,13 @@ class LibraryIndex:
         return {"moved": moved, "skipped": skipped, "errors": errors}
 
     def delete_track(self, track_id: str) -> dict[str, Any]:
-        """Safely move a track to macOS Trash and remove it from the index."""
+        """Safely move a track to the OS Trash / Recycle Bin and remove it from the index."""
         track = self.get_track(track_id)
         if not track:
             raise FileNotFoundError("Track not found")
         src = Path(track["path"])
         if src.exists():
-            # Move to macOS Trash cleanly via ~/.Trash
-            trash_dir = Path.home() / ".Trash"
-            trash_dir.mkdir(exist_ok=True)
-            dst = trash_dir / src.name
-            counter = 2
-            while dst.exists():
-                dst = trash_dir / f"{src.stem} ({counter}){src.suffix}"
-                counter += 1
-            shutil.move(str(src), str(dst))
+            move_to_trash(src)
 
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
@@ -1660,8 +1836,7 @@ class LibraryIndex:
         path = Path(track["path"])
         if not path.exists():
             return False
-        subprocess.Popen(["open", "-R", str(path)])
-        return True
+        return reveal_in_file_manager(path)
 
     def get_artwork_file(self, track_id: str) -> Path | None:
         track = self.get_track(track_id)
@@ -1711,7 +1886,8 @@ class LibraryIndex:
         if cfg is None:
             cfg = load_config()
         aliases = cfg.get("artist_aliases") or {}
-        base_dir = Path(cfg.get("download_dir") or "").expanduser()
+        raw_dl_dir = str(cfg.get("download_dir") or "").strip()
+        base_dir = Path(normalize_path(raw_dl_dir)) if raw_dl_dir else Path(normalize_path(DEFAULT_DOWNLOAD_DIR))
         base_dir.mkdir(parents=True, exist_ok=True)
         organize = bool(cfg.get("organize_by_artist_album", True))
 
@@ -1761,7 +1937,7 @@ class LibraryIndex:
                         if ai_hit.get("fallback_artwork_url"):
                             req["fallback_artwork_url"] = ai_hit["fallback_artwork_url"]
             except Exception as ai_exc:
-                print(f"[LocalVault] Staged import AI tag skipped: {ai_exc}", flush=True)
+                safe_log(f"[LocalVault] Staged import AI tag skipped: {ai_exc}")
 
         # Compute dominant artist per new album within this batch
         loaded_entries: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []

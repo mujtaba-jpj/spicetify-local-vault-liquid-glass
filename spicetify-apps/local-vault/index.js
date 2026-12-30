@@ -579,7 +579,44 @@
     _importRedirectCleanup = cleanup;
   }
 
+  const CLOUD_IMPORT_UNAVAILABLE_MSG =
+    "Spotify's Import to Library beta isn't enabled for your account/region yet — copy files to your phone's Spotify Local Files folder to play on mobile.";
+
+  function getSpotifyCloudImportFlagState() {
+    try {
+      const resolver =
+        Spicetify.RemoteConfigResolver?.value ||
+        Spicetify.Platform?.RemoteConfiguration ||
+        null;
+      const readFlag = (name) => {
+        if (!resolver) return null;
+        if (typeof resolver.getValue === "function") {
+          const v = resolver.getValue(name);
+          if (typeof v === "boolean") return v;
+        }
+        const props = resolver.properties || resolver._properties;
+        if (props && typeof props.get === "function") {
+          const v = props.get(name);
+          if (typeof v === "boolean") return v;
+          if (v && typeof v.value === "boolean") return v.value;
+        }
+        if (props && typeof props === "object" && name in props) {
+          const v = props[name];
+          if (typeof v === "boolean") return v;
+          if (v && typeof v.value === "boolean") return v.value;
+        }
+        return null;
+      };
+      const creation = readFlag("enableLibraryUserCustomizationCreation");
+      const dist = readFlag("enableLibraryUserCustomizationDistribution");
+      if (creation === false || dist === false) return false;
+      if (creation === true && dist === true) return true;
+    } catch {}
+    return null;
+  }
+
   function openSpotifyImportModal(localUris = []) {
+    if (getSpotifyCloudImportFlagState() === false) return false;
     const store = getSpotifyReduxStore();
     if (!store) return false;
     armSpotifyImportRedirectGuard(store);
@@ -592,6 +629,17 @@
     } else {
       store.dispatch({ type: "libraryUserCustomizationModal/open" });
     }
+    // Safety net: if Spotify didn't mount the dialog (flag off on an unrecognized build), clean up & notify
+    setTimeout(() => {
+      try {
+        const stillFlaggedOpen = Boolean(store.getState()?.ui?.libraryUserCustomizationModal?.isOpen);
+        const hasDialog = Boolean(document.querySelector('[role="dialog"], .GenericModal, [data-testid="image-file-picker"]'));
+        if (stillFlaggedOpen && !hasDialog) {
+          store.dispatch({ type: "libraryUserCustomizationModal/close" });
+          notify(CLOUD_IMPORT_UNAVAILABLE_MSG, true);
+        }
+      } catch {}
+    }, 900);
     return true;
   }
 
@@ -617,7 +665,9 @@
         const artResp = await fetch(`${API_BASE}${track.artwork_url}`);
         if (artResp.ok) {
           const artBlob = await artResp.blob();
-          if (artBlob.size > 0) imageFile = artBlob;
+          if (artBlob.size > 0) {
+            imageFile = new File([artBlob], "cover.jpg", { type: artBlob.type || "image/jpeg" });
+          }
         }
       } catch {}
     }
@@ -3767,6 +3817,11 @@
     const [embedArt, setEmbedArt] = React.useState(config?.embed_artwork !== false);
     const [cleanTitles, setCleanTitles] = React.useState(config?.clean_titles !== false);
 
+    // YouTube / yt-dlp cookies settings
+    const [ytCookiesMode, setYtCookiesMode] = React.useState(config?.yt_cookies_mode || "none");
+    const [ytCookiesBrowser, setYtCookiesBrowser] = React.useState(config?.yt_cookies_browser || "firefox");
+    const [ytCookiesFile, setYtCookiesFile] = React.useState(config?.yt_cookies_file || "");
+
     // AI Settings
     const [aiProvider, setAiProvider] = React.useState(config?.ai_provider || "auto");
     const [aiApiKey, setAiApiKey] = React.useState(config?.ai_api_key || "");
@@ -3780,6 +3835,8 @@
     const [storageStats, setStorageStats] = React.useState(null);
     const [cleaningStorage, setCleaningStorage] = React.useState(false);
     const [cleanMsg, setCleanMsg] = React.useState("");
+    const [picking, setPicking] = React.useState(null); // "download" | "watched" | "cookies" | null
+    const [manualWatchedDir, setManualWatchedDir] = React.useState("");
     const [busy, setBusy] = React.useState(false);
 
     React.useEffect(() => {
@@ -3812,7 +3869,20 @@
       }
     }
 
+    function appendWatchedDir(dirPath) {
+      const clean = String(dirPath || "").trim().replace(/^["']|["']$/g, "");
+      if (!clean) return false;
+      const key = clean.replace(/[\\/]+$/, "").toLowerCase();
+      if (watchedDirs.some((d) => String(d || "").replace(/[\\/]+$/, "").toLowerCase() === key)) {
+        return false;
+      }
+      setWatchedDirs([...watchedDirs, clean]);
+      return true;
+    }
+
     async function pickPrimaryFolder() {
+      if (picking) return;
+      setPicking("download");
       try {
         const res = await api("/api/pick-folder", {
           method: "POST",
@@ -3820,22 +3890,51 @@
         });
         if (res.path) {
           setDownloadDir(res.path);
-          if (!watchedDirs.includes(res.path)) setWatchedDirs([res.path, ...watchedDirs]);
+          appendWatchedDir(res.path);
         }
       } catch (err) {
         notify(err.message, true);
+      } finally {
+        setPicking(null);
       }
     }
 
     async function addWatchedFolder() {
+      if (picking) return;
+      setPicking("watched");
       try {
         const res = await api("/api/pick-folder", {
           method: "POST",
           body: JSON.stringify({ prompt: "Add a local music folder to watch" }),
         });
-        if (res.path && !watchedDirs.includes(res.path)) setWatchedDirs([...watchedDirs, res.path]);
+        if (res.path) appendWatchedDir(res.path);
       } catch (err) {
         notify(err.message, true);
+      } finally {
+        setPicking(null);
+      }
+    }
+
+    function addManualWatchedFolder() {
+      const clean = manualWatchedDir.trim().replace(/^["']|["']$/g, "");
+      if (!clean) return;
+      appendWatchedDir(clean);
+      setManualWatchedDir("");
+    }
+
+    async function pickCookiesFile() {
+      if (picking) return;
+      setPicking("cookies");
+      try {
+        const res = await api("/api/pick-file", {
+          method: "POST",
+          body: JSON.stringify({ prompt: "Choose exported cookies.txt file" }),
+        });
+        if (res.path) setYtCookiesFile(res.path);
+      } catch (err) {
+        notify(err.message, true);
+      } finally {
+        setPicking(null);
       }
     }
 
@@ -3873,6 +3972,9 @@
             organize_by_artist_album: organize,
             embed_artwork: embedArt,
             clean_titles: cleanTitles,
+            yt_cookies_mode: ytCookiesMode,
+            yt_cookies_browser: ytCookiesMode === "browser" ? ytCookiesBrowser : "",
+            yt_cookies_file: ytCookiesMode === "file" ? ytCookiesFile.trim() : "",
             ai_provider: aiProvider,
             ai_api_key: aiApiKey.trim(),
             ai_model: aiModel.trim(),
@@ -3917,6 +4019,23 @@
       { value: "flac", label: "FLAC (Lossless)" },
     ];
 
+    const cookieModeChoices = [
+      { value: "none", label: "Off (No Cookies)" },
+      { value: "browser", label: "Import from Browser" },
+      { value: "file", label: "Use Exported cookies.txt File" },
+    ];
+
+    const cookieBrowserChoices = [
+      { value: "firefox", label: "Firefox (Recommended on Windows)" },
+      { value: "chrome", label: "Google Chrome" },
+      { value: "edge", label: "Microsoft Edge" },
+      { value: "brave", label: "Brave" },
+      { value: "safari", label: "Safari (macOS)" },
+      { value: "opera", label: "Opera" },
+      { value: "vivaldi", label: "Vivaldi" },
+      { value: "chromium", label: "Chromium" },
+    ];
+
     const aiChoices = [
       { value: "auto", label: "Auto (Cloud Key → Local Ollama → Music DB)" },
       { value: "groq", label: "Groq — Llama 3.3 70B (Free API Key)" },
@@ -3953,7 +4072,7 @@
               "div",
               { style: { display: "flex", gap: 8 } },
               h("input", { className: "lv-input", value: downloadDir, onChange: (e) => setDownloadDir(e.target.value) }),
-              h("button", { className: "lv-btn", onClick: pickPrimaryFolder }, "Choose…")
+              h("button", { type: "button", className: "lv-btn", disabled: Boolean(picking), onClick: pickPrimaryFolder }, picking === "download" ? "Opening…" : "Choose…")
             )
           ),
           h(
@@ -3962,12 +4081,12 @@
             h(
               "div",
               { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 } },
-              h("label", { style: { margin: 0 } }, "Watched Folders"),
-              h("button", { className: "lv-btn lv-btn-sm", onClick: addWatchedFolder }, "+ Add")
+              h("label", { style: { margin: 0 } }, "Watched Folders (auto-scanned recursively)"),
+              h("button", { type: "button", className: "lv-btn lv-btn-sm", disabled: Boolean(picking), onClick: addWatchedFolder }, picking === "watched" ? "Opening…" : "+ Browse…")
             ),
             h(
               "div",
-              { style: { display: "flex", flexDirection: "column", gap: 6 } },
+              { style: { display: "flex", flexDirection: "column", gap: 6, marginBottom: 8 } },
               watchedDirs.map((dir) =>
                 h(
                   "div",
@@ -3986,9 +4105,26 @@
                   },
                   h("span", { className: "lv-truncate" }, dir),
                   watchedDirs.length > 1 &&
-                    h("button", { className: "lv-btn lv-btn-sm lv-btn-ghost lv-btn-danger", onClick: () => setWatchedDirs(watchedDirs.filter((d) => d !== dir)) }, "Remove")
+                    h("button", { type: "button", className: "lv-btn lv-btn-sm lv-btn-ghost lv-btn-danger", onClick: () => setWatchedDirs(watchedDirs.filter((d) => d !== dir)) }, "Remove")
                 )
               )
+            ),
+            h(
+              "div",
+              { style: { display: "flex", gap: 8 } },
+              h("input", {
+                className: "lv-input",
+                placeholder: "Or paste a folder path to watch (e.g. E:\\Rayan\\Music)…",
+                value: manualWatchedDir,
+                onChange: (e) => setManualWatchedDir(e.target.value),
+                onKeyDown: (e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addManualWatchedFolder();
+                  }
+                },
+              }),
+              h("button", { type: "button", className: "lv-btn lv-btn-sm", disabled: !manualWatchedDir.trim(), onClick: addManualWatchedFolder }, "Add")
             )
           ),
           h(
@@ -3996,6 +4132,48 @@
             { className: "lv-field", style: { marginBottom: 16 } },
             h("label", null, "Default Download Format"),
             h(GlassSelect, { value: defaultFormat, options: formatChoices, onChange: setDefaultFormat })
+          ),
+
+          // YouTube & Browser Cookies Section
+          h(
+            "div",
+            { style: { paddingTop: 16, marginTop: 16, borderTop: "1px solid var(--lv-hairline)", marginBottom: 16 } },
+            h("div", { style: { fontSize: 14, fontWeight: 600, marginBottom: 10 } }, "YouTube Cookies (Sign-In / Anti-Bot Fix)"),
+            h(
+              "div",
+              { className: "lv-field", style: { marginBottom: 10 } },
+              h("label", null, "Cookie Source"),
+              h(GlassSelect, { value: ytCookiesMode, options: cookieModeChoices, onChange: setYtCookiesMode })
+            ),
+            ytCookiesMode === "browser" &&
+              h(
+                "div",
+                { className: "lv-field", style: { marginBottom: 6 } },
+                h("label", null, "Browser"),
+                h(GlassSelect, { value: ytCookiesBrowser, options: cookieBrowserChoices, onChange: setYtCookiesBrowser }),
+                h(
+                  "div",
+                  { style: { fontSize: 11.5, color: "var(--lv-subtext)", marginTop: 5 } },
+                  "On Windows, Chrome & Edge lock their cookie store — Firefox or an exported cookies.txt file works most reliably."
+                )
+              ),
+            ytCookiesMode === "file" &&
+              h(
+                "div",
+                { className: "lv-field", style: { marginBottom: 6 } },
+                h("label", null, "Netscape cookies.txt Path"),
+                h(
+                  "div",
+                  { style: { display: "flex", gap: 8 } },
+                  h("input", {
+                    className: "lv-input",
+                    placeholder: "Path to exported YouTube cookies.txt",
+                    value: ytCookiesFile,
+                    onChange: (e) => setYtCookiesFile(e.target.value),
+                  }),
+                  h("button", { type: "button", className: "lv-btn", disabled: Boolean(picking), onClick: pickCookiesFile }, picking === "cookies" ? "Opening…" : "Choose…")
+                )
+              )
           ),
 
           // AI Metadata Assistant Section
@@ -4319,7 +4497,9 @@
                   type: "button",
                   className: "lv-imported-pill error",
                   style: { border: 0, cursor: "pointer" },
-                  title: "Upload failed — click to retry in Spotify Import",
+                  title: uploadJob.errorKind
+                    ? `Upload failed (${uploadJob.errorKind}) — click to retry`
+                    : "Upload failed — click to retry in Spotify Import",
                   onClick: (e) => {
                     e.stopPropagation();
                     actionsRef.current.uploadSpotify([t]);
@@ -4716,6 +4896,9 @@
       };
     }, []);
 
+    const lastLibVerRef = React.useRef(null);
+    const lastFocusCheckRef = React.useRef(0);
+
     const refreshLibrary = React.useCallback(async (forceScan = false) => {
       try {
         const [libRes, spItems] = await Promise.all([
@@ -4724,6 +4907,7 @@
             : api("/api/library"),
           loadSpotifyLocalIndex(),
         ]);
+        if (typeof libRes.library_version === "number") lastLibVerRef.current = libRes.library_version;
         setLibrary(libRes);
         writeCachedLibrary(libRes);
         setSpotifyItems(spItems);
@@ -4743,6 +4927,7 @@
         ]);
         const nextJobs = dRes.jobs || [];
         prevDoneRef.current = nextJobs.filter((j) => j.status === "completed").length;
+        if (typeof libRes.library_version === "number") lastLibVerRef.current = libRes.library_version;
         setOnline(true);
         setConfig(cRes.config);
         setSelectedFormat(cRes.config?.default_format || "best_spotify");
@@ -4758,6 +4943,32 @@
     React.useEffect(() => {
       checkConnection();
     }, [checkConnection]);
+
+    // Sync automatically when returning to Spotify after background folder watcher indexes new files (zero idle polling)
+    React.useEffect(() => {
+      if (!online) return;
+      const checkForWatcherUpdates = async () => {
+        if (document.visibilityState === "hidden") return;
+        const now = Date.now();
+        if (now - lastFocusCheckRef.current < 2500) return;
+        lastFocusCheckRef.current = now;
+        try {
+          const hRes = await api("/api/health");
+          if (typeof hRes.library_version === "number" && lastLibVerRef.current !== null && hRes.library_version !== lastLibVerRef.current) {
+            refreshLibrary(false);
+          }
+        } catch {}
+      };
+      const onVis = () => {
+        if (document.visibilityState === "visible") checkForWatcherUpdates();
+      };
+      window.addEventListener("focus", checkForWatcherUpdates);
+      document.addEventListener("visibilitychange", onVis);
+      return () => {
+        window.removeEventListener("focus", checkForWatcherUpdates);
+        document.removeEventListener("visibilitychange", onVis);
+      };
+    }, [online, refreshLibrary]);
 
     React.useEffect(() => {
       if (online && window.__LOCAL_VAULT_PENDING_URL__) {
@@ -4984,8 +5195,20 @@
           for (const e of p.entries) map[e.index] = true;
           setSelectedEntries(map);
         }
-        // Automatically AI-tag the inspected link in the background
-        runProbeAiTag(p, "", false);
+        if (p.catalog_verified) {
+          // Streaming catalog links (Qobuz, Tidal, Apple Music, Deezer, Spotify) already carry clean metadata & art
+          setProbeAi({
+            ...EMPTY_PROBE_AI,
+            status: "done",
+            provider: p.matched_from || "Catalog",
+            reason: `Metadata & artwork from ${p.matched_from || "catalog"} · audio matched via ${p.matched_via || "YouTube"}`,
+            chosenArtUrl: p.thumbnail || "",
+            chosenArtThumb: p.fallback_artwork_url || p.thumbnail || "",
+          });
+        } else {
+          // Automatically AI-tag the inspected link in the background
+          runProbeAiTag(p, "", false);
+        }
       } catch (err) {
         notify(`Could not inspect link: ${err.message}`, true);
       } finally {
@@ -4995,7 +5218,7 @@
 
     async function handleQueueDownload() {
       if (!probeResult) return;
-      const needsBackendAi = probeAi.status !== "done" && probeDirtyRef.current.size === 0;
+      const needsBackendAi = !probeResult.catalog_verified && probeAi.status !== "done" && probeDirtyRef.current.size === 0;
       try {
         if (probeResult.kind === "playlist") {
           const picked = (probeResult.entries || []).filter((e) => selectedEntries[e.index]);
@@ -5014,7 +5237,7 @@
               genre: metaDraft.genre || aiE?.genre || "",
               track_number: idx + 1,
               thumbnail: probeAi.chosenArtUrl || aiE?.artwork_url || e.thumbnail || probeResult.thumbnail,
-              fallback_artwork_url: probeAi.chosenArtThumb || aiE?.fallback_artwork_url || e.thumbnail || probeResult.thumbnail || "",
+              fallback_artwork_url: probeAi.chosenArtThumb || aiE?.fallback_artwork_url || e.fallback_artwork_url || e.thumbnail || probeResult.fallback_artwork_url || probeResult.thumbnail || "",
               auto_ai_tag: !aiE && needsBackendAi,
             };
           });
@@ -5034,8 +5257,9 @@
               album_artist: metaDraft.album_artist || metaDraft.artist || probeResult.artist,
               year: metaDraft.year,
               genre: metaDraft.genre,
+              track_number: probeResult.track_number || 0,
               thumbnail: probeAi.chosenArtUrl || probeResult.thumbnail,
-              fallback_artwork_url: probeAi.chosenArtThumb || probeResult.thumbnail || "",
+              fallback_artwork_url: probeAi.chosenArtThumb || probeResult.fallback_artwork_url || probeResult.thumbnail || "",
               auto_ai_tag: needsBackendAi,
             }),
           });
@@ -5619,7 +5843,11 @@
           ext: track.ext,
           spotifyIndexCount: activeIndex.items.length,
         });
-        notify("Not indexed in Spotify Local Files yet — playing local preview");
+        notify(
+          activeIndex.items.length === 0
+            ? "Enable Local Files in Spotify Settings for native playback — playing local preview"
+            : "Not indexed in Spotify Local Files yet — playing local preview"
+        );
       }
       previewContextRef.current = contextTracks?.length ? contextTracks : [track];
       setPreviewTrack(track);
@@ -5907,12 +6135,21 @@
 
     async function handleUploadToSpotify(tracksList = []) {
       const list = Array.isArray(tracksList) ? tracksList.filter(Boolean) : [tracksList].filter(Boolean);
+      const lucApi = getSpotifyLucApi();
+
+      // Detect early when Spotify's Import to Library beta isn't rolled out to this account/region
+      const flagState = getSpotifyCloudImportFlagState();
+      if (flagState === false) {
+        reportPlaybackDiag({ strategy: "luc-flag", ok: false, reason: "flag-disabled" });
+        return notify(CLOUD_IMPORT_UNAVAILABLE_MSG, true);
+      }
+
       if (!list.length) {
         if (openSpotifyImportModal([])) {
           watchPostImportUpdates();
           return;
         }
-        return notify("Spotify Import modal is not available in this session", true);
+        return notify(CLOUD_IMPORT_UNAVAILABLE_MSG, true);
       }
 
       // Refresh Spotify index once on demand if any track lacks a local URI
@@ -5953,9 +6190,27 @@
       }
 
       // Path 2: Direct upload via Spotify's LibraryUserCustomizationAPI for tracks not yet in LocalFilesAPI
-      const lucApi = getSpotifyLucApi();
       const uploadable = unindexed.filter((t) => t.spotify_compatible || t.ext === "wav");
       if (lucApi?.queue?.submit && uploadable.length > 0) {
+        if (typeof lucApi.getLibraryUserCustomizationQuota === "function") {
+          try {
+            const quota = await lucApi.getLibraryUserCustomizationQuota();
+            if (!quota) {
+              reportPlaybackDiag({ strategy: "luc-quota", ok: false, reason: "null-quota" });
+              return notify(CLOUD_IMPORT_UNAVAILABLE_MSG, true);
+            }
+            const firstDurMs = Math.round((Number(uploadable[0].duration) || 0) * 1000);
+            if (firstDurMs > 0 && typeof quota.remainingDurationMs === "number" && quota.remainingDurationMs < firstDurMs) {
+              return notify("Spotify Import to Library duration quota is full — remove an older imported track first.", true);
+            }
+          } catch (quotaErr) {
+            const status = quotaErr?.status || quotaErr?.code || "";
+            reportPlaybackDiag({ strategy: "luc-quota", ok: false, status, message: String(quotaErr?.message || quotaErr) });
+            if (status === 403 || status === 404) {
+              return notify(CLOUD_IMPORT_UNAVAILABLE_MSG, true);
+            }
+          }
+        }
         let started = 0;
         for (const t of uploadable.slice(0, 10)) {
           try {
@@ -5981,7 +6236,7 @@
         watchPostImportUpdates();
         return;
       }
-      notify("Could not open Spotify Import dialog — make sure Local Files is enabled in Spotify Settings", true);
+      notify(CLOUD_IMPORT_UNAVAILABLE_MSG, true);
     }
 
     function getDefaultSortDir(field) {
@@ -6872,7 +7127,7 @@
             { className: "lv-url-bar" },
             h("input", {
               className: "lv-input",
-              placeholder: "Paste YouTube, SoundCloud, Bandcamp, or playlist URL…",
+              placeholder: "Paste YouTube, Qobuz, Tidal, Apple Music, Deezer, SoundCloud, or Bandcamp URL…",
               value: urlInput,
               onChange: (e) => setUrlInput(e.target.value),
               onKeyDown: (e) => e.key === "Enter" && handleProbe(),
@@ -8139,7 +8394,7 @@
               key: previewTrack.id,
               controls: true,
               autoPlay: true,
-              src: `${API_BASE}/api/stream/${encodeURIComponent(previewTrack.id)}`,
+              src: `${API_BASE}/api/stream/${encodeURIComponent(previewTrack.id)}?preview=1`,
               onEnded: () => {
                 const list = previewContextRef.current || [];
                 const idx = list.findIndex((x) => x.id === previewTrack.id);

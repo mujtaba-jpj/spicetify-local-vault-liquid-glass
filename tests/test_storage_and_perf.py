@@ -28,7 +28,11 @@ import config as lv_config  # noqa: E402
 import library_index as lv_index  # noqa: E402
 import media_engine as lv_media  # noqa: E402
 import metadata_ai as lv_ai  # noqa: E402
+import platform_utils as lv_platform  # noqa: E402
 import server as lv_server  # noqa: E402
+
+HAS_FFMPEG = bool(lv_platform.resolve_tool("ffmpeg") and lv_platform.resolve_tool("ffprobe"))
+FFMPEG_SKIP_REASON = "Requires ffmpeg and ffprobe installed on PATH or standard package manager directories"
 
 
 def _make_jpeg(path: Path, width: int = 1000, height: int = 1000, solid_black: bool = False) -> Path:
@@ -252,6 +256,7 @@ class IsolatedVaultTestCase(unittest.TestCase):
         wal_path = Path(f"{self.db_file}-wal")
         self.assertTrue(not wal_path.exists() or wal_path.stat().st_size == 0)
 
+    @unittest.skipUnless(HAS_FFMPEG, FFMPEG_SKIP_REASON)
     def test_thumbnail_compact_while_audio_keeps_full_res_and_evicts_old_mtime(self) -> None:
         cover_hi = _make_jpeg(self.root / "cover_1000.jpg", width=1000, height=1000, solid_black=False)
         t1_path = _make_audio(self.music_dir / "01.m4a", title="One", artist="Ye", album="Yandhi")
@@ -289,6 +294,7 @@ class IsolatedVaultTestCase(unittest.TestCase):
         self.index.update_track(t1_id, tags={"genre": "Hip-Hop"})
         self.assertFalse(old_thumb_path.exists(), "Old mtime thumbnail was not evicted after update_track")
 
+    @unittest.skipUnless(HAS_FFMPEG, FFMPEG_SKIP_REASON)
     def test_prune_art_cache_removes_orphans_siblings_and_compacts_portraits(self) -> None:
         cover = _make_jpeg(self.root / "cover.jpg", width=800, height=800)
         t1 = _make_audio(self.music_dir / "a1.m4a", title="A1", artist="Frank Ocean", album="Blonde", cover_jpeg=cover)
@@ -345,6 +351,7 @@ class IsolatedVaultTestCase(unittest.TestCase):
         self.assertEqual(res2["removed_files"], 0)
         self.assertEqual(res2["compacted_files"], 0)
 
+    @unittest.skipUnless(HAS_FFMPEG, FFMPEG_SKIP_REASON)
     def test_sync_all_albums_only_missing_skips_ffmpeg_when_all_present(self) -> None:
         cover = _make_jpeg(self.root / "c.jpg", width=400, height=400)
         _make_audio(self.music_dir / "m1.m4a", title="M1", artist="Kanye", album="Graduation", cover_jpeg=cover)
@@ -355,6 +362,7 @@ class IsolatedVaultTestCase(unittest.TestCase):
             res = self.index.sync_all_albums_artwork(only_missing=True)
         self.assertEqual(res, {"synced_tracks": 0, "synced_albums": 0})
 
+    @unittest.skipUnless(HAS_FFMPEG, FFMPEG_SKIP_REASON)
     def test_save_artist_portrait_rejects_blank_and_compacts_real(self) -> None:
         black_img = _make_jpeg(self.root / "black.jpg", width=600, height=600, solid_black=True)
         real_img = _make_jpeg(self.root / "real.jpg", width=1000, height=1000, solid_black=False)
@@ -467,6 +475,7 @@ class IsolatedVaultTestCase(unittest.TestCase):
         self.assertLessEqual(log_path.stat().st_size, 16_384)
         self.assertTrue(log_path.read_text(encoding="utf-8").endswith("line 05999 padding payload\n"))
 
+    @unittest.skipUnless(HAS_FFMPEG, FFMPEG_SKIP_REASON)
     def test_http_api_storage_cleanup_etag_and_log_suppression(self) -> None:
         cover = _make_jpeg(self.root / "api_cover.jpg", width=600, height=600)
         tr_path = _make_audio(self.music_dir / "api.m4a", title="API Song", artist="Kanye", album="Single", cover_jpeg=cover)

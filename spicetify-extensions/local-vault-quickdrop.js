@@ -1,8 +1,8 @@
 /* Local Vault Quick-Drop & Search-Bar Button Extension
  * 1. Replaces the search bar's Browse button with the Local Vault download button
  *    (and hides the duplicate top-left Local Vault navlink while mounted).
- * 2. Lets you drag & drop any YouTube / SoundCloud / Bandcamp / audio URL anywhere
- *    onto the Spotify window to immediately open Local Vault and inspect formats.
+ * 2. Lets you drag & drop any YouTube / Qobuz / Tidal / Apple Music / Deezer /
+ *    SoundCloud / Bandcamp URL anywhere onto the Spotify window to inspect & download.
  */
 
 (function localVaultQuickDrop() {

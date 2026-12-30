@@ -3,13 +3,13 @@
 
 from __future__ import annotations
 
+import argparse
 import gc
 import json
 import mimetypes
 import os
 import re
 import signal
-import subprocess
 import sys
 import threading
 from http import HTTPStatus
@@ -29,6 +29,7 @@ from media_engine import (
     delete_staging_batch,
     detect_tool_versions,
     get_artist_portrait_path,
+    get_preview_audio_path,
     get_staged_artwork,
     probe_url,
     save_artist_portrait,
@@ -42,6 +43,15 @@ from metadata_ai import (
     search_ranked_artwork,
     test_ai_connection,
 )
+from platform_utils import (
+    close_managed_logs,
+    normalize_path,
+    pick_file,
+    pick_folder,
+    safe_log,
+    setup_stdio_logging,
+    trim_log_file_in_place,
+)
 
 LOGS_DIR = CONFIG_DIR / "logs"
 
@@ -54,7 +64,7 @@ def _on_download_complete(file_path: str) -> None:
         if info and info.get("id"):
             INDEX.sync_track_to_album_artwork(info["id"])
     except Exception as exc:
-        print(f"[LocalVault] Failed to index downloaded file {file_path}: {exc}", flush=True)
+        safe_log(f"[LocalVault] Failed to index downloaded file {file_path}: {exc}", lock=_LOG_LOCK)
 
 
 def _ai_tag_download_job(job: Any) -> dict[str, Any] | None:
@@ -167,48 +177,22 @@ DOWNLOADS = DownloadManager(
 TOOL_VERSIONS = detect_tool_versions()
 PLAYBACK_LOGS: list[dict[str, Any]] = []
 _LOG_LOCK = threading.Lock()
+_PICKER_LOCK = threading.Lock()
 
 
 def rotate_log_files(max_bytes: int = 131_072, keep_bytes: int = 32_768) -> dict[str, int]:
-    """Trim oversized companion log files in place (preserving LaunchAgent file inodes)."""
+    """Trim oversized companion log files in place (preserving LaunchAgent inodes and Windows handles)."""
     trimmed_files = 0
     reclaimed_bytes = 0
     if not LOGS_DIR.exists():
         return {"trimmed_files": 0, "reclaimed_bytes": 0}
     with _LOG_LOCK:
         for log_path in LOGS_DIR.glob("*.log"):
-            try:
-                sz = log_path.stat().st_size
-                if sz <= max_bytes:
-                    continue
-                with log_path.open("r+b") as fh:
-                    tail_len = min(keep_bytes, sz)
-                    fh.seek(sz - tail_len)
-                    tail = fh.read(tail_len)
-                    # Align to next full line so we don't leave a cut prefix
-                    nl = tail.find(b"\n")
-                    if nl != -1 and nl + 1 < len(tail):
-                        tail = tail[nl + 1:]
-                    fh.seek(0)
-                    fh.write(tail)
-                    fh.truncate(len(tail))
+            trimmed, reclaimed = trim_log_file_in_place(log_path, max_bytes=max_bytes, keep_bytes=keep_bytes)
+            if trimmed:
                 trimmed_files += 1
-                reclaimed_bytes += max(0, sz - len(tail))
-            except OSError:
-                continue
+                reclaimed_bytes += reclaimed
     return {"trimmed_files": trimmed_files, "reclaimed_bytes": reclaimed_bytes}
-
-
-def pick_macos_folder(prompt: str = "Choose Spotify Local Files folder") -> str | None:
-    """Open a native macOS folder picker dialog via osascript."""
-    script = f'POSIX path of (choose folder with prompt "{prompt}")'
-    try:
-        proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
-        if proc.returncode == 0 and proc.stdout.strip():
-            return proc.stdout.strip().rstrip("/")
-    except Exception:
-        pass
-    return None
 
 
 class LocalVaultHandler(BaseHTTPRequestHandler):
@@ -225,12 +209,7 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                     return
             except (ValueError, IndexError):
                 pass
-        with _LOG_LOCK:
-            try:
-                sys.stdout.write(f"[LocalVault] {self.command} {self.path} -> {fmt % args}\n")
-                sys.stdout.flush()
-            except Exception:
-                pass
+        safe_log(f"[LocalVault] {self.command} {self.path} -> {fmt % args}", lock=_LOG_LOCK)
 
     def log_error(self, fmt: str, *args: Any) -> None:
         # Quietly close idle HTTP/1.1 keep-alive connections without log spam
@@ -291,9 +270,11 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                         "ok": True,
                         "service": "spicetify-local-vault",
                         "version": "1.0.0",
+                        "platform": sys.platform,
                         "tools": TOOL_VERSIONS,
                         "download_dir": cfg["download_dir"],
                         "watched_dirs": cfg["watched_dirs"],
+                        "library_version": INDEX._version,
                     }
                 )
                 return
@@ -412,7 +393,7 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                 if query.get("scan", ["0"])[0] == "1":
                     INDEX.scan_directories(cfg["watched_dirs"], force=False)
                 snap = INDEX.get_library_snapshot(cfg["watched_dirs"], aliases=cfg.get("artist_aliases"))
-                self._send_json({"ok": True, **snap})
+                self._send_json({"ok": True, "library_version": INDEX._version, **snap})
                 return
 
             if path.startswith("/api/import/artwork/"):
@@ -472,14 +453,15 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
 
             if path.startswith("/api/stream/"):
                 track_id = unquote(path[len("/api/stream/"):])
-                self._serve_audio_stream(track_id)
+                is_preview = query.get("preview", ["0"])[0] == "1"
+                self._serve_audio_stream(track_id, preview=is_preview)
                 return
 
             self._send_error_json("Not found", HTTPStatus.NOT_FOUND)
         except Exception as exc:
             self._send_error_json(str(exc), HTTPStatus.INTERNAL_SERVER_ERROR)
 
-    def _serve_audio_stream(self, track_id: str) -> None:
+    def _serve_audio_stream(self, track_id: str, *, preview: bool = False) -> None:
         track = INDEX.get_track(track_id)
         if not track:
             self._send_error_json("Track not found", HTTPStatus.NOT_FOUND)
@@ -488,11 +470,17 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
         if not file_path.exists():
             self._send_error_json("Audio file missing on disk", HTTPStatus.NOT_FOUND)
             return
+        if preview:
+            file_path = get_preview_audio_path(file_path, track_id, int(track.get("mtime_ns") or 0))
 
         file_size = file_path.stat().st_size
         ctype = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
         if file_path.suffix.lower() == ".m4a":
             ctype = "audio/mp4"
+        elif file_path.suffix.lower() == ".mp3":
+            ctype = "audio/mpeg"
+        elif file_path.suffix.lower() == ".wav":
+            ctype = "audio/wav"
         elif file_path.suffix.lower() == ".flac":
             ctype = "audio/flac"
         elif file_path.suffix.lower() == ".opus":
@@ -539,7 +527,7 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
 
     def do_POST(self) -> None:
@@ -598,14 +586,31 @@ class LocalVaultHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/pick-folder":
-                folder = pick_macos_folder(body.get("prompt") or "Choose Spotify Local Files folder")
+                if not _PICKER_LOCK.acquire(blocking=False):
+                    self._send_error_json("A folder picker is already open", HTTPStatus.CONFLICT)
+                    return
+                try:
+                    folder = pick_folder(body.get("prompt") or "Choose Spotify Local Files folder")
+                finally:
+                    _PICKER_LOCK.release()
                 self._send_json({"ok": True, "path": folder})
+                return
+
+            if path == "/api/pick-file":
+                if not _PICKER_LOCK.acquire(blocking=False):
+                    self._send_error_json("A file picker is already open", HTTPStatus.CONFLICT)
+                    return
+                try:
+                    picked = pick_file(body.get("prompt") or "Choose cookies.txt file")
+                finally:
+                    _PICKER_LOCK.release()
+                self._send_json({"ok": True, "path": picked})
                 return
 
             if path == "/api/probe":
                 cfg = load_config()
                 url = body.get("url", "")
-                result = probe_url(url, clean_titles=bool(cfg.get("clean_titles", True)))
+                result = probe_url(url, clean_titles=bool(cfg.get("clean_titles", True)), cfg=cfg)
                 self._send_json({"ok": True, "probe": result})
                 return
 
@@ -928,7 +933,17 @@ class QuietThreadingHTTPServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    global LOGS_DIR
+    parser = argparse.ArgumentParser(description="Spicetify Local Vault Companion HTTP Server")
+    parser.add_argument("--log-dir", dest="log_dir", default=os.environ.get("LOCAL_VAULT_LOG_DIR", ""))
+    args, _unknown = parser.parse_known_args(argv)
+
+    explicit_log_dir = args.log_dir.strip() if args.log_dir else None
+    if explicit_log_dir:
+        LOGS_DIR = Path(normalize_path(explicit_log_dir))
+    setup_stdio_logging(log_dir=explicit_log_dir, default_log_dir=LOGS_DIR)
+
     cfg = load_config()
     host = os.environ.get("LOCAL_VAULT_HOST", cfg.get("host", "127.0.0.1"))
     port = int(os.environ.get("LOCAL_VAULT_PORT", cfg.get("port", 48721)))
@@ -939,10 +954,10 @@ def main() -> None:
             log_res = rotate_log_files()
             staging_res = cleanup_stale_staging(max_age_seconds=3600)
             stats = INDEX.scan_directories(cfg["watched_dirs"], force=False)
-            print(f"[LocalVault] Initial scan complete: {stats}", flush=True)
+            safe_log(f"[LocalVault] Initial scan complete: {stats}", lock=_LOG_LOCK)
             art_sync = INDEX.sync_all_albums_artwork(only_missing=True)
             if art_sync.get("synced_tracks"):
-                print(f"[LocalVault] Synced missing album artwork: {art_sync}", flush=True)
+                safe_log(f"[LocalVault] Synced missing album artwork: {art_sync}", lock=_LOG_LOCK)
             art_prune = INDEX.prune_art_cache(
                 watched_dirs=cfg["watched_dirs"],
                 aliases=cfg.get("artist_aliases"),
@@ -964,24 +979,57 @@ def main() -> None:
                 + db_opt.get("reclaimed_bytes", 0)
             )
             if reclaimed > 0 or art_prune.get("removed_files") or db_opt.get("vacuumed") or warmed:
-                print(
+                safe_log(
                     f"[LocalVault] Maintenance: reclaimed {reclaimed // 1024} KB "
                     f"(art -{art_prune.get('removed_files', 0)}/compacted {art_prune.get('compacted_files', 0)}, "
                     f"staging -{staging_res.get('removed_batches', 0)}, db_vacuum={db_opt.get('vacuumed')}, warmed={warmed})",
-                    flush=True,
+                    lock=_LOG_LOCK,
                 )
         except Exception as exc:
-            print(f"[LocalVault] Initial scan error: {exc}", flush=True)
+            safe_log(f"[LocalVault] Initial scan error: {exc}", lock=_LOG_LOCK)
+
+    watcher_stop = threading.Event()
+
+    def _folder_watcher() -> None:
+        last_fp: tuple[tuple[str, int, int], ...] | None = None
+        # Wait briefly so initial startup scan finishes before watching deltas
+        if watcher_stop.wait(4.0):
+            return
+        while not watcher_stop.is_set():
+            try:
+                cur_cfg = load_config()
+                w_dirs = cur_cfg.get("watched_dirs") or []
+                fp = INDEX.compute_watched_fingerprint(w_dirs)
+                if last_fp is None:
+                    last_fp = fp
+                elif fp != last_fp:
+                    # Debounce ~0.8s so multi-file Finder/Explorer copies finish writing
+                    if watcher_stop.wait(0.8):
+                        break
+                    cur_cfg = load_config()
+                    w_dirs = cur_cfg.get("watched_dirs") or []
+                    fp2 = INDEX.compute_watched_fingerprint(w_dirs)
+                    last_fp = fp2
+                    stats = INDEX.scan_directories(w_dirs, force=False)
+                    if stats.get("added") or stats.get("updated") or stats.get("removed"):
+                        safe_log(f"[LocalVault] Auto-scan detected changes: {stats}", lock=_LOG_LOCK)
+                        if stats.get("added") or stats.get("updated"):
+                            INDEX.sync_all_albums_artwork(only_missing=True)
+            except Exception as exc:
+                safe_log(f"[LocalVault] Folder watcher error: {exc}", lock=_LOG_LOCK)
+            watcher_stop.wait(3.0)
 
     threading.Thread(target=_initial_scan, daemon=True).start()
+    threading.Thread(target=_folder_watcher, daemon=True).start()
 
     server = QuietThreadingHTTPServer((host, port), LocalVaultHandler)
-    print(f"[LocalVault] Companion listening on http://{host}:{port}", flush=True)
-    print(f"[LocalVault] Download dir: {cfg['download_dir']}", flush=True)
-    print(f"[LocalVault] Tools: {TOOL_VERSIONS}", flush=True)
+    safe_log(f"[LocalVault] Companion listening on http://{host}:{port}", lock=_LOG_LOCK)
+    safe_log(f"[LocalVault] Download dir: {cfg['download_dir']}", lock=_LOG_LOCK)
+    safe_log(f"[LocalVault] Tools: {TOOL_VERSIONS}", lock=_LOG_LOCK)
 
     def _shutdown(_sig: int, _frame: Any) -> None:
         # Never write to stdout inside a signal handler (avoids _enter_buffered_busy fatal error)
+        watcher_stop.set()
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGINT, _shutdown)
@@ -990,13 +1038,10 @@ def main() -> None:
     try:
         server.serve_forever()
     finally:
+        watcher_stop.set()
         server.server_close()
-        with _LOG_LOCK:
-            try:
-                sys.stdout.write("[LocalVault] Shutdown complete.\n")
-                sys.stdout.flush()
-            except Exception:
-                pass
+        safe_log("[LocalVault] Shutdown complete.", lock=_LOG_LOCK)
+        close_managed_logs()
 
 
 if __name__ == "__main__":

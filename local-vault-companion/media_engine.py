@@ -21,8 +21,31 @@ from pathlib import Path
 from typing import Any, Callable
 
 from config import ART_CACHE_DIR, AUDIO_EXTENSIONS, CONFIG_DIR, SPOTIFY_NATIVE_EXTENSIONS
+from link_resolver import (
+    detect_streaming_service,
+    find_audio_match,
+    find_audio_matches,
+    is_match_uri,
+    parse_match_uri,
+    resolve_streaming_link,
+)
+from platform_utils import (
+    IS_WINDOWS,
+    decode_process_bytes,
+    normalize_path,
+    path_key,
+    popen_cmd,
+    resolve_tool,
+    run_cmd,
+    safe_log,
+)
 
 STAGING_DIR = CONFIG_DIR / "staging"
+PREVIEW_CACHE_DIR = STAGING_DIR / "preview-cache"
+MAX_PREVIEW_CACHE_FILES = 2
+CEF_NATIVE_PREVIEW_EXTENSIONS = {".mp3", ".wav", ".ogg", ".opus", ".flac"}
+_PREVIEW_LOCK_GUARD = threading.Lock()
+_PREVIEW_KEY_LOCKS: dict[str, threading.Lock] = {}
 _SAFE_STAGE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{4,48}$")
 MAX_IMPORT_FILE_BYTES = 500 * 1024 * 1024  # 500 MB per dropped audio file
 ART_THUMB_MAX_PX = 400
@@ -31,9 +54,22 @@ ART_EMBED_MAX_PX = 1000
 ART_EMBED_QUALITY = 2
 MAX_FINISHED_DOWNLOAD_JOBS = 30
 
-YT_DLP_BIN = shutil.which("yt-dlp") or "/opt/homebrew/bin/yt-dlp"
-FFMPEG_BIN = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-FFPROBE_BIN = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
+YT_DLP_PATH = resolve_tool("yt-dlp")
+FFMPEG_PATH = resolve_tool("ffmpeg")
+FFPROBE_PATH = resolve_tool("ffprobe")
+
+YT_DLP_BIN = YT_DLP_PATH or "yt-dlp"
+FFMPEG_BIN = FFMPEG_PATH or "ffmpeg"
+FFPROBE_BIN = FFPROBE_PATH or "ffprobe"
+
+_WINDOWS_RESERVED_NAMES = {
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
 
 JUNK_TITLE_PATTERNS = [
     r"\s*[\(\[]\s*official\s*(music\s*)?(video|audio|visualizer|lyric\s*video|lyrics|hd|4k|mv)\s*[\)\]]",
@@ -43,12 +79,20 @@ JUNK_TITLE_PATTERNS = [
 ]
 
 
-def sanitize_filename(name: str, max_len: int = 140) -> str:
+def sanitize_filename(name: str, max_len: int = 140, *, windows_compat: bool | None = None) -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", name or "").strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = cleaned[:max_len].rstrip(". ")
     if not cleaned or cleaned in {".", ".."}:
-        cleaned = "Untitled"
-    return cleaned[:max_len].rstrip(". ")
+        return "Untitled"
+    # Guard Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9) on Windows
+    apply_win = IS_WINDOWS if windows_compat is None else windows_compat
+    if apply_win:
+        stem_part = cleaned.split(".", 1)[0].rstrip(" ").lower()
+        if stem_part in _WINDOWS_RESERVED_NAMES:
+            cleaned = f"_{cleaned}"
+            cleaned = cleaned[:max_len].rstrip(". ")
+    return cleaned or "Untitled"
 
 
 def clean_track_title(raw_title: str) -> str:
@@ -103,8 +147,12 @@ def detect_tool_versions() -> dict[str, str]:
         ("ffprobe", [FFPROBE_BIN, "-version"]),
     ]:
         try:
-            out = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True, timeout=5)
-            versions[name] = out.splitlines()[0].strip() if out else "unknown"
+            proc = run_cmd(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+            out = proc.stdout or ""
+            if proc.returncode == 0 and out.strip():
+                versions[name] = out.splitlines()[0].strip()
+            else:
+                versions[name] = "missing"
         except Exception:
             versions[name] = "missing"
     return versions
@@ -267,26 +315,324 @@ def build_format_options(best_stream: dict[str, Any], best_native: dict[str, Any
     ]
 
 
-def probe_url(url: str, clean_titles: bool = True) -> dict[str, Any]:
-    """Probe any yt-dlp supported URL (YouTube, SoundCloud, Bandcamp, etc.)."""
-    url = (url or "").strip()
-    if not url:
-        raise ValueError("URL is required")
+_SAFE_COOKIE_BROWSER_RE = re.compile(r"^[a-z0-9_-]+(?::[^/\r\n\\]+)?$", re.IGNORECASE)
 
-    cmd = [
+
+def build_yt_dlp_cookie_args(cfg: dict[str, Any] | None) -> list[str]:
+    """Return yt-dlp --cookies-from-browser / --cookies CLI arguments based on config."""
+    if not isinstance(cfg, dict):
+        return []
+    mode = str(cfg.get("yt_cookies_mode") or "none").strip().lower()
+    if mode == "browser":
+        browser = str(cfg.get("yt_cookies_browser") or "").strip()
+        if browser and _SAFE_COOKIE_BROWSER_RE.match(browser):
+            return ["--cookies-from-browser", browser]
+    elif mode == "file":
+        raw_path = str(cfg.get("yt_cookies_file") or "").strip()
+        if raw_path:
+            cookie_path = Path(normalize_path(raw_path))
+            if cookie_path.is_file():
+                return ["--cookies", str(cookie_path)]
+    return []
+
+
+def is_youtube_url(url: str) -> bool:
+    low = (url or "").lower()
+    return any(d in low for d in ("youtube.com", "youtu.be", "music.youtube.com"))
+
+
+def _is_bot_check_error(err_text: str) -> bool:
+    low = (err_text or "").lower()
+    return ("sign in to confirm" in low and "bot" in low) or "confirm you're not a bot" in low or "confirm you’re not a bot" in low
+
+
+def _is_browser_cookie_lock_error(err_text: str) -> bool:
+    low = (err_text or "").lower()
+    return any(
+        tok in low
+        for tok in (
+            "could not copy chrome cookie database",
+            "could not copy edge cookie database",
+            "could not copy brave cookie database",
+            "failed to decrypt with dpapi",
+            "app-bound",
+            "cookie database",
+        )
+    )
+
+
+def friendly_yt_dlp_error(raw_err: str, *, cookies_configured: bool = False) -> str:
+    """Turn verbose yt-dlp error strings into clear, actionable messages."""
+    clean = (raw_err or "Failed to process URL").strip()
+    if _is_browser_cookie_lock_error(clean):
+        return (
+            "Could not read cookies from that browser (Chrome/Edge lock cookies on Windows). "
+            "Open Settings → YouTube Cookies and switch to Firefox or an exported cookies.txt file."
+        )
+    if _is_bot_check_error(clean):
+        if cookies_configured:
+            return (
+                "YouTube still asked for sign-in verification. Refresh your YouTube login in your browser "
+                "or re-export cookies.txt in Settings → YouTube Cookies."
+            )
+        return (
+            "YouTube requested sign-in verification (anti-bot check). "
+            "Open Settings → YouTube Cookies and select Firefox or a cookies.txt file, then try again."
+        )
+    lines = [l.strip() for l in clean.splitlines() if l.strip()]
+    err_line = next((l for l in reversed(lines) if "ERROR:" in l), lines[-1] if lines else clean)
+    return err_line
+
+
+def _run_yt_dlp_json(
+    url: str,
+    *,
+    flat_playlist: bool = True,
+    cookie_args: list[str] | None = None,
+    timeout: int = 45,
+    max_attempts: int | None = None,
+) -> dict[str, Any]:
+    """Run yt-dlp --dump-single-json with clean UTF-8/cp1252 decoding and YouTube network retries."""
+    c_args = list(cookie_args or [])
+    base = [
         YT_DLP_BIN,
         "--dump-single-json",
         "--no-warnings",
         "--skip-download",
-        "--flat-playlist",
-        url,
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
-    if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout or "Failed to probe URL").strip()
-        raise RuntimeError(err.splitlines()[-1] if err else "Failed to probe URL")
+    if flat_playlist:
+        base.append("--flat-playlist")
 
-    data = json.loads(proc.stdout)
+    attempts: list[list[str]] = [[*base, *c_args, url]]
+    if is_youtube_url(url):
+        attempts.append([*base, "--force-ipv4", *c_args, url])
+        if not c_args:
+            attempts.append([
+                *base,
+                "--force-ipv4",
+                "--extractor-args",
+                "youtube:player_client=tv,web_safari,mweb",
+                url,
+            ])
+    if max_attempts is not None and max_attempts > 0:
+        attempts = attempts[:max_attempts]
+
+    last_err = "Failed to probe URL"
+    for cmd in attempts:
+        proc = run_cmd(cmd, capture_output=True, timeout=timeout)
+        stdout_txt = decode_process_bytes(proc.stdout)
+        stderr_txt = decode_process_bytes(proc.stderr)
+        if proc.returncode == 0 and stdout_txt.strip():
+            return json.loads(stdout_txt)
+        last_err = (stderr_txt or stdout_txt or "Failed to probe URL").strip()
+        low = last_err.lower()
+        if _is_bot_check_error(last_err) or _is_browser_cookie_lock_error(last_err):
+            break
+        retryable = any(
+            tok in low
+            for tok in ("403", "429", "forbidden", "too many requests", "timed out", "reset by peer", "eof", "unavailable", "requested format")
+        )
+        if not retryable:
+            break
+
+    raise RuntimeError(friendly_yt_dlp_error(last_err, cookies_configured=bool(c_args)))
+
+
+def _yt_dlp_search_entries(search_spec: str, cookie_args: list[str] | None = None) -> list[dict[str, Any]]:
+    """Run a fast flat-playlist yt-dlp search (ytsearch5: / scsearch5:) and return entries."""
+    cmd = [
+        YT_DLP_BIN,
+        "--flat-playlist",
+        "--dump-single-json",
+        "--no-warnings",
+        "--skip-download",
+        *(cookie_args or []),
+        search_spec,
+    ]
+    proc = run_cmd(cmd, capture_output=True, timeout=25)
+    stdout_txt = decode_process_bytes(proc.stdout)
+    if proc.returncode != 0 or not stdout_txt.strip():
+        return []
+    data = json.loads(stdout_txt)
+    return [e for e in (data.get("entries") or []) if isinstance(e, dict)]
+
+
+def _probe_streaming_service_url(url: str, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve Qobuz/Tidal/Apple Music/Deezer/Spotify/Amazon Music metadata and match audio stream."""
+    resolved = resolve_streaming_link(url)
+    cookie_args = build_yt_dlp_cookie_args(cfg)
+    svc_label = resolved.get("service_label") or "Music"
+
+    def _search_both(spec: str) -> list[dict[str, Any]]:
+        return _yt_dlp_search_entries(spec, cookie_args)
+
+    def _probe_first_playable(
+        track_title: str,
+        track_artist: str,
+        *,
+        duration: float = 0.0,
+        direct_links: dict[str, str] | None = None,
+    ) -> tuple[dict[str, str], dict[str, Any]] | tuple[None, None]:
+        """Try top YouTube candidates first (fast 1-shot probe), then SoundCloud candidates (skipping DRM/unavailable)."""
+        last_exc: Exception | None = None
+        for provider_group in (("youtube",), ("soundcloud",)):
+            candidates = find_audio_matches(
+                track_title,
+                track_artist,
+                duration=duration,
+                direct_links=direct_links if provider_group == ("youtube",) else None,
+                search_fn=_search_both,
+                limit=3,
+                providers=provider_group,
+            )
+            for cand in candidates:
+                try:
+                    probed = _run_yt_dlp_json(
+                        cand["url"],
+                        flat_playlist=False,
+                        cookie_args=cookie_args,
+                        timeout=25,
+                        max_attempts=1,
+                    )
+                    if probed and (probed.get("formats") or probed.get("url")):
+                        return cand, probed
+                except Exception as exc:
+                    last_exc = exc
+                    if _is_browser_cookie_lock_error(str(exc)):
+                        raise
+                    continue
+        if last_exc is not None:
+            raise last_exc
+        return None, None
+
+    if resolved.get("kind") == "playlist":
+        entries = list(resolved.get("entries") or [])
+        first_best = _describe_stream(None)
+        first_native = None
+        matched_via = "YouTube / SoundCloud"
+        if entries:
+            e0 = entries[0]
+            try:
+                cand, sub_data = _probe_first_playable(
+                    e0.get("title") or "",
+                    e0.get("artist") or resolved.get("artist") or "",
+                    duration=float(e0.get("duration") or 0),
+                )
+                if cand and sub_data:
+                    formats = sub_data.get("formats") or []
+                    first_best = _describe_stream(_select_best_audio_stream(formats))
+                    first_native = _select_best_spotify_native_stream(formats)
+                    entries[0] = {**e0, "url": sub_data.get("webpage_url") or cand["url"]}
+                    matched_via = cand.get("provider") or matched_via
+            except Exception:
+                pass
+
+        return {
+            "kind": "playlist",
+            "url": url,
+            "source_url": url,
+            "extractor": f"{svc_label} · via {matched_via}",
+            "matched_from": svc_label,
+            "matched_via": matched_via,
+            "catalog_verified": True,
+            "title": resolved.get("title") or "Album",
+            "artist": resolved.get("artist") or "Various Artists",
+            "album": resolved.get("album") or resolved.get("title") or "Album",
+            "album_artist": resolved.get("album_artist") or resolved.get("artist") or "Various Artists",
+            "year": resolved.get("year") or "",
+            "genre": resolved.get("genre") or "",
+            "thumbnail": resolved.get("thumbnail") or "",
+            "fallback_artwork_url": resolved.get("fallback_artwork_url") or "",
+            "track_count": len(entries),
+            "entries": entries,
+            "best_source": first_best,
+            "format_options": build_format_options(first_best, first_native),
+        }
+
+    # Single track: match best playable audio stream and inspect its exact formats
+    title = resolved.get("title") or "Untitled"
+    artist = resolved.get("artist") or "Unknown Artist"
+    duration = float(resolved.get("duration") or 0)
+    match, data = _probe_first_playable(
+        title,
+        artist,
+        duration=duration,
+        direct_links=resolved.get("direct_links"),
+    )
+    if not match or not data:
+        raise RuntimeError(f"Resolved \"{artist} - {title}\" from {svc_label}, but could not find a playable stream on YouTube or SoundCloud.")
+
+    matched_url = match["url"]
+    matched_via = match.get("provider") or "YouTube"
+
+    formats = (data or {}).get("formats") or []
+    best_stream = _select_best_audio_stream(formats)
+    best_native = _select_best_spotify_native_stream(formats)
+    best_desc = _describe_stream(best_stream)
+
+    audio_streams = []
+    seen_keys: set[tuple[str, int]] = set()
+    for f in sorted(
+        [x for x in formats if x.get("acodec") and x.get("acodec") != "none"],
+        key=lambda x: float(x.get("abr") or x.get("tbr") or 0),
+        reverse=True,
+    ):
+        d = _describe_stream(f)
+        key = (d["ext"], d["abr"] or 0)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            audio_streams.append(
+                {
+                    "format_id": f.get("format_id"),
+                    "ext": d["ext"],
+                    "acodec": d["acodec"],
+                    "abr": d["abr"],
+                    "asr": d["asr"],
+                    "filesize": d["filesize"],
+                    "label": d["label"],
+                    "spotify_native": d["spotify_native"],
+                }
+            )
+        if len(audio_streams) >= 6:
+            break
+
+    thumb = resolved.get("thumbnail") or (data or {}).get("thumbnail") or ""
+    return {
+        "kind": "track",
+        "url": (data or {}).get("webpage_url") or matched_url,
+        "source_url": url,
+        "extractor": f"{svc_label} · via {matched_via}",
+        "matched_from": svc_label,
+        "matched_via": matched_via,
+        "catalog_verified": True,
+        "title": title,
+        "raw_title": f"{artist} - {title}",
+        "artist": artist,
+        "album": resolved.get("album") or "Single",
+        "album_artist": resolved.get("album_artist") or artist,
+        "year": resolved.get("year") or "",
+        "genre": resolved.get("genre") or "",
+        "track_number": int(resolved.get("track_number") or 0),
+        "duration": duration or (data or {}).get("duration") or 0,
+        "thumbnail": thumb,
+        "fallback_artwork_url": resolved.get("fallback_artwork_url") or "",
+        "best_source": best_desc,
+        "available_streams": audio_streams,
+        "format_options": build_format_options(best_desc, best_native),
+    }
+
+
+def probe_url(url: str, clean_titles: bool = True, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Probe any yt-dlp URL (YouTube, SoundCloud, Bandcamp, etc.) or catalog link (Qobuz, Tidal, Apple Music, Deezer, Spotify)."""
+    url = (url or "").strip()
+    if not url:
+        raise ValueError("URL is required")
+
+    if detect_streaming_service(url):
+        return _probe_streaming_service_url(url, cfg=cfg)
+
+    cookie_args = build_yt_dlp_cookie_args(cfg)
+    data = _run_yt_dlp_json(url, flat_playlist=True, cookie_args=cookie_args, timeout=45)
     is_playlist = data.get("_type") == "playlist" or bool(data.get("entries"))
 
     if is_playlist:
@@ -298,17 +644,10 @@ def probe_url(url: str, clean_titles: bool = True) -> dict[str, Any]:
             first_url = entries[0].get("webpage_url") or entries[0].get("url")
             if first_url and str(first_url).startswith("http"):
                 try:
-                    sub_proc = subprocess.run(
-                        [YT_DLP_BIN, "--dump-single-json", "--no-warnings", "--skip-download", first_url],
-                        capture_output=True,
-                        text=True,
-                        timeout=25,
-                    )
-                    if sub_proc.returncode == 0:
-                        sub_data = json.loads(sub_proc.stdout)
-                        formats = sub_data.get("formats") or []
-                        first_best = _describe_stream(_select_best_audio_stream(formats))
-                        first_native = _select_best_spotify_native_stream(formats)
+                    sub_data = _run_yt_dlp_json(first_url, flat_playlist=False, cookie_args=cookie_args, timeout=25)
+                    formats = sub_data.get("formats") or []
+                    first_best = _describe_stream(_select_best_audio_stream(formats))
+                    first_native = _select_best_spotify_native_stream(formats)
                 except Exception:
                     pass
 
@@ -428,7 +767,8 @@ def probe_url(url: str, clean_titles: bool = True) -> dict[str, Any]:
 
 def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
     """Read tags, technical audio stats, and embedded cover art info using ffprobe."""
-    path = Path(file_path)
+    norm_str = normalize_path(file_path)
+    path = Path(norm_str)
     cmd = [
         FFPROBE_BIN,
         "-v",
@@ -439,7 +779,7 @@ def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
         "-show_streams",
         str(path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    proc = run_cmd(cmd, capture_output=True, text=True, timeout=15)
     if proc.returncode != 0:
         raise RuntimeError(f"ffprobe failed for {path.name}")
 
@@ -521,9 +861,9 @@ def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
 
     st = path.stat()
     return {
-        "path": str(path),
+        "path": norm_str,
         "filename": path.name,
-        "folder": str(path.parent),
+        "folder": normalize_path(path.parent),
         "ext": ext.lstrip("."),
         "spotify_compatible": ext in SPOTIFY_NATIVE_EXTENSIONS,
         "title": title,
@@ -549,7 +889,7 @@ def probe_audio_file(file_path: str | Path) -> dict[str, Any]:
 
 def get_custom_artwork_path(file_path: str | Path) -> Path:
     """Sidecar artwork cache path for formats without attached_pic support (e.g. WAV/AIFF)."""
-    key = hashlib.sha1(str(Path(file_path).resolve()).encode("utf-8")).hexdigest()[:24]
+    key = hashlib.sha1(path_key(file_path, resolve=True).encode("utf-8")).hexdigest()[:24]
     return ART_CACHE_DIR / f"custom-{key}.jpg"
 
 
@@ -669,7 +1009,7 @@ def compact_jpeg_image(
             str(int(quality)),
             str(tmp),
         ]
-        proc = subprocess.run(cmd, capture_output=True, timeout=15)
+        proc = run_cmd(cmd, capture_output=True, timeout=15)
         if proc.returncode == 0 and tmp.exists():
             after_size = tmp.stat().st_size
             if 0 < after_size < before_size:
@@ -716,7 +1056,7 @@ def extract_full_artwork_temp(file_path: str | Path) -> tuple[Path | None, bool]
         str(ART_EMBED_QUALITY),
         str(tmp_path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, timeout=15)
+    proc = run_cmd(cmd, capture_output=True, timeout=15)
     if proc.returncode == 0 and tmp_path.exists() and tmp_path.stat().st_size > 0:
         return tmp_path, True
 
@@ -756,7 +1096,7 @@ def extract_embedded_artwork(file_path: str | Path, track_id: str, mtime_ns: int
         str(ART_THUMB_QUALITY),
         str(tmp_path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, timeout=15)
+    proc = run_cmd(cmd, capture_output=True, timeout=15)
     if proc.returncode == 0 and tmp_path.exists() and tmp_path.stat().st_size > 0:
         os.replace(tmp_path, cache_path)
         return cache_path
@@ -856,7 +1196,7 @@ def _prepare_artwork_file(
             str(int(quality)),
             str(out_path),
         ]
-        proc = subprocess.run(cmd, capture_output=True, timeout=20)
+        proc = run_cmd(cmd, capture_output=True, timeout=20)
         if proc.returncode == 0 and out_path.exists() and out_path.stat().st_size > 0:
             return out_path
         out_path.unlink(missing_ok=True)
@@ -1082,7 +1422,7 @@ def write_track_metadata(
             cmd += ["-write_id3v2", "1"]
 
         cmd.append(str(tmp_out))
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        proc = run_cmd(cmd, capture_output=True, text=True, timeout=60)
         if proc.returncode != 0 or not tmp_out.exists():
             raise RuntimeError(f"Metadata update failed: {proc.stderr.strip()}")
 
@@ -1148,7 +1488,7 @@ def convert_audio_file(
         cmd += ["-c:a", "flac", "-compression_level", "5"]
 
     cmd += ["-map_metadata", "0", str(dst)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    proc = run_cmd(cmd, capture_output=True, text=True, timeout=180)
     if proc.returncode != 0 or not dst.exists():
         dst.unlink(missing_ok=True)
         raise RuntimeError(f"Conversion failed: {proc.stderr.strip()}")
@@ -1157,6 +1497,68 @@ def convert_audio_file(
         src.unlink(missing_ok=True)
 
     return dst
+
+
+def get_preview_audio_path(file_path: str | Path, track_id: str, mtime_ns: int = 0) -> Path:
+    """Return a CEF HTML5 <audio>-playable path (fast ~1s WAV decode for M4A/AAC/AIFF/WMA)."""
+    src = Path(file_path)
+    if not src.exists():
+        raise FileNotFoundError(f"Audio file missing on disk: {src}")
+    if src.suffix.lower() in CEF_NATIVE_PREVIEW_EXTENSIONS:
+        return src
+
+    PREVIEW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(f"{track_id}:{mtime_ns}:{src.stat().st_size}".encode("utf-8")).hexdigest()[:24]
+    cached = PREVIEW_CACHE_DIR / f"{key}.wav"
+
+    with _PREVIEW_LOCK_GUARD:
+        key_lock = _PREVIEW_KEY_LOCKS.setdefault(key, threading.Lock())
+
+    with key_lock:
+        if cached.exists() and cached.stat().st_size > 0:
+            try:
+                os.utime(cached, None)
+            except OSError:
+                pass
+            return cached
+
+        tmp = PREVIEW_CACHE_DIR / f".{key}.{uuid.uuid4().hex[:6]}.tmp.wav"
+        cmd = [
+            FFMPEG_BIN,
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(src),
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-c:a",
+            "pcm_s16le",
+            str(tmp),
+        ]
+        try:
+            proc = run_cmd(cmd, capture_output=True, timeout=45)
+            if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+                tmp.unlink(missing_ok=True)
+                return src
+            os.replace(tmp, cached)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            return src
+
+        # Keep preview cache bounded to the most recently played files
+        try:
+            files = sorted(
+                [p for p in PREVIEW_CACHE_DIR.iterdir() if p.is_file() and not p.name.startswith(".")],
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            for stale in files[MAX_PREVIEW_CACHE_FILES:]:
+                stale.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return cached
 
 
 # ---------------------------------------------------------------------------
@@ -1299,7 +1701,7 @@ def stage_uploaded_audio(
                 str(ART_THUMB_QUALITY),
                 str(art_out),
             ]
-            proc = subprocess.run(cmd, capture_output=True, timeout=15)
+            proc = run_cmd(cmd, capture_output=True, timeout=15)
             if proc.returncode == 0 and art_out.exists() and art_out.stat().st_size > 0:
                 artwork_url = f"/api/import/artwork/{bid}/{stage_id}"
             else:
@@ -1482,6 +1884,7 @@ class DownloadJob:
     organize_by_artist_album: bool = False
     embed_artwork: bool = True
     embed_metadata: bool = True
+    cookie_args: list[str] = field(default_factory=list, repr=False)
     status: str = "queued"  # queued, downloading, processing, tagging, completed, error, cancelled
     progress: float = 0.0
     speed: str = ""
@@ -1492,7 +1895,7 @@ class DownloadJob:
     error: str = ""
     created_at: float = field(default_factory=time.time)
     completed_at: float | None = None
-    _process: subprocess.Popen[str] | None = field(default=None, repr=False)
+    _process: subprocess.Popen[Any] | None = field(default=None, repr=False)
     _cancelled: bool = field(default=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -1577,6 +1980,7 @@ class DownloadManager:
             organize_by_artist_album=bool(payload.get("organize_by_artist_album", cfg.get("organize_by_artist_album", False))),
             embed_artwork=bool(payload.get("embed_artwork", cfg.get("embed_artwork", True))),
             embed_metadata=bool(payload.get("embed_metadata", cfg.get("embed_metadata", True))),
+            cookie_args=build_yt_dlp_cookie_args(cfg),
         )
         with self._lock:
             self._jobs[job_id] = job
@@ -1671,8 +2075,25 @@ class DownloadManager:
             tmp_dir = Path(tempfile.mkdtemp(prefix="lv_dl_"))
             try:
                 job.status = "downloading"
-                job.message = "Starting yt-dlp…"
                 job.progress = 2.0
+
+                cookie_args = list(job.cookie_args or [])
+                target_url = job.url
+                matched_meta = parse_match_uri(target_url)
+                if matched_meta:
+                    job.message = "Matching audio stream…"
+                    match = find_audio_match(
+                        matched_meta.get("title") or job.title,
+                        matched_meta.get("artist") or job.artist,
+                        duration=float(matched_meta.get("duration") or 0),
+                        search_fn=lambda spec: _yt_dlp_search_entries(spec, cookie_args),
+                    )
+                    if not match or not match.get("url"):
+                        raise RuntimeError(f"Could not find a matching stream for \"{job.artist} - {job.title}\"")
+                    target_url = match["url"]
+                    job.message = f"Matched via {match.get('provider') or 'YouTube'}…"
+                else:
+                    job.message = "Starting yt-dlp…"
 
                 out_template = str(tmp_dir / "track.%(ext)s")
                 base_cmd = [
@@ -1686,13 +2107,16 @@ class DownloadManager:
                     "3",
                     "--retry-sleep",
                     "http:2",
-                    "--ffmpeg-location",
-                    str(Path(FFMPEG_BIN).parent),
+                    *cookie_args,
+                ]
+                if FFMPEG_BIN and os.path.isabs(FFMPEG_BIN) and os.path.isfile(FFMPEG_BIN):
+                    base_cmd.extend(["--ffmpeg-location", str(Path(FFMPEG_BIN).parent)])
+                base_cmd.extend([
                     "--progress-template",
                     "LVPROG:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
                     "-o",
                     out_template,
-                ]
+                ])
 
                 fmt_choice = job.format_choice
                 fmt_args: list[str]
@@ -1720,108 +2144,142 @@ class DownloadManager:
                 else:
                     fmt_args = ["-f", "bestaudio/best", "-x", "--audio-format", "m4a", "--audio-quality", "0"]
 
-                is_youtube = any(d in job.url.lower() for d in ("youtube.com", "youtu.be", "music.youtube.com"))
-                attempts: list[tuple[str, list[str]]] = [
-                    ("Downloading…", [*base_cmd, *fmt_args, job.url]),
-                ]
-                if is_youtube:
-                    # Automatic self-healing fallbacks if YouTube returns HTTP 403 / IPv6 CDN rejection / SABR format error
-                    attempts.append(
-                        (
-                            "Retrying stream (IPv4 fallback)…",
-                            [*base_cmd, "--force-ipv4", *fmt_args, job.url],
+                def _build_attempts(dl_url: str) -> list[tuple[str, list[str]]]:
+                    att: list[tuple[str, list[str]]] = [
+                        ("Downloading…", [*base_cmd, *fmt_args, dl_url]),
+                    ]
+                    if is_youtube_url(dl_url):
+                        # Automatic self-healing fallbacks if YouTube returns HTTP 403 / IPv6 CDN rejection / SABR format error
+                        att.append(
+                            (
+                                "Retrying stream (IPv4 fallback)…",
+                                [*base_cmd, "--force-ipv4", *fmt_args, dl_url],
+                            )
                         )
-                    )
-                    fallback_fmt = list(fmt_args)
-                    if "-f" in fallback_fmt:
-                        fi = fallback_fmt.index("-f")
-                        fallback_fmt[fi + 1] = "bestaudio/best"
-                    attempts.append(
-                        (
-                            "Retrying with alternate YouTube client…",
-                            [
-                                *base_cmd,
-                                "--force-ipv4",
-                                "--extractor-args",
-                                "youtube:player_client=tv,web_safari,mweb",
-                                *fallback_fmt,
-                                job.url,
-                            ],
-                        )
-                    )
+                        fallback_fmt = list(fmt_args)
+                        if "-f" in fallback_fmt:
+                            fi = fallback_fmt.index("-f")
+                            fallback_fmt[fi + 1] = "bestaudio/best"
+                        if not cookie_args:
+                            att.append(
+                                (
+                                    "Retrying with alternate YouTube client…",
+                                    [
+                                        *base_cmd,
+                                        "--force-ipv4",
+                                        "--extractor-args",
+                                        "youtube:player_client=tv,web_safari,mweb",
+                                        *fallback_fmt,
+                                        dl_url,
+                                    ],
+                                )
+                            )
+                    return att
 
-                last_err = "yt-dlp failed"
-                succeeded = False
-                for att_idx, (att_msg, cmd) in enumerate(attempts):
-                    if job._cancelled:
-                        break
-                    if att_idx > 0:
-                        # Clean any partial files before retrying
+                def _execute_attempts(dl_url: str) -> tuple[bool, str]:
+                    attempts = _build_attempts(dl_url)
+                    err_text = "yt-dlp failed"
+                    for att_idx, (att_msg, cmd) in enumerate(attempts):
+                        if job._cancelled:
+                            return False, "Cancelled"
+                        if att_idx > 0:
+                            # Clean any partial files before retrying
+                            for p in tmp_dir.iterdir():
+                                try:
+                                    if p.is_file():
+                                        p.unlink()
+                                except OSError:
+                                    pass
+                            job.status = "downloading"
+                            job.progress = 3.0
+                            job.message = att_msg
+
+                        proc = popen_cmd(
+                            cmd,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                        )
+                        job._process = proc
+
+                        last_lines: list[str] = []
+                        assert proc.stdout is not None
+                        for raw_bytes in proc.stdout:
+                            if job._cancelled:
+                                break
+                            line = decode_process_bytes(raw_bytes).strip()
+                            if not line:
+                                continue
+                            last_lines.append(line)
+                            if len(last_lines) > 15:
+                                last_lines.pop(0)
+
+                            if line.startswith("LVPROG:"):
+                                parts = line[7:].split("|")
+                                if parts:
+                                    pct_match = re.search(r"([\d.]+)", parts[0])
+                                    if pct_match:
+                                        # Scale download progress 2% -> 82%
+                                        job.progress = min(82.0, 2.0 + float(pct_match.group(1)) * 0.8)
+                                if len(parts) > 1:
+                                    job.speed = parts[1].strip()
+                                if len(parts) > 2:
+                                    job.eta = parts[2].strip()
+                                job.message = f"Downloading… {job.speed}".strip()
+                            elif "[ExtractAudio]" in line or "[ffmpeg]" in line or "Converting" in line:
+                                job.status = "processing"
+                                job.progress = max(job.progress, 86.0)
+                                job.message = "Converting & packaging audio…"
+
+                        rc = proc.wait()
+                        if job._cancelled:
+                            return False, "Cancelled"
+                        if rc == 0:
+                            return True, ""
+
+                        err_text = next((l for l in reversed(last_lines) if "ERROR" in l), last_lines[-1] if last_lines else "yt-dlp failed")
+                        low_err = err_text.lower()
+                        if _is_bot_check_error(err_text) or _is_browser_cookie_lock_error(err_text):
+                            break
+                        retryable = any(tok in low_err for tok in ("403", "forbidden", "requested format", "fragment", "timed out", "reset by peer", "eof"))
+                        if not retryable:
+                            break
+                    return False, err_text
+
+                succeeded, last_err = _execute_attempts(target_url)
+                if job._cancelled:
+                    job.status = "cancelled"
+                    job.message = "Cancelled"
+                    return
+
+                # If a deferred catalog match failed on YouTube (e.g. bot-check without cookies), try ranked SoundCloud candidates
+                if not succeeded and matched_meta and is_youtube_url(target_url):
+                    job.message = "Retrying stream via SoundCloud…"
+                    sc_matches = find_audio_matches(
+                        matched_meta.get("title") or job.title,
+                        matched_meta.get("artist") or job.artist,
+                        duration=float(matched_meta.get("duration") or 0),
+                        search_fn=lambda spec: _yt_dlp_search_entries(spec, cookie_args),
+                        limit=3,
+                        providers=("soundcloud",),
+                    )
+                    for sc_cand in sc_matches:
                         for p in tmp_dir.iterdir():
                             try:
                                 if p.is_file():
                                     p.unlink()
                             except OSError:
                                 pass
-                        job.status = "downloading"
-                        job.progress = 3.0
-                        job.message = att_msg
-
-                    proc = subprocess.Popen(
-                        cmd,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        text=True,
-                        bufsize=1,
-                    )
-                    job._process = proc
-
-                    last_lines: list[str] = []
-                    assert proc.stdout is not None
-                    for raw_line in proc.stdout:
+                        target_url = sc_cand["url"]
+                        succeeded, last_err = _execute_attempts(target_url)
                         if job._cancelled:
+                            job.status = "cancelled"
+                            job.message = "Cancelled"
+                            return
+                        if succeeded:
                             break
-                        line = raw_line.strip()
-                        if not line:
-                            continue
-                        last_lines.append(line)
-                        if len(last_lines) > 15:
-                            last_lines.pop(0)
-
-                        if line.startswith("LVPROG:"):
-                            parts = line[7:].split("|")
-                            if parts:
-                                pct_match = re.search(r"([\d.]+)", parts[0])
-                                if pct_match:
-                                    # Scale download progress 2% -> 82%
-                                    job.progress = min(82.0, 2.0 + float(pct_match.group(1)) * 0.8)
-                            if len(parts) > 1:
-                                job.speed = parts[1].strip()
-                            if len(parts) > 2:
-                                job.eta = parts[2].strip()
-                            job.message = f"Downloading… {job.speed}".strip()
-                        elif "[ExtractAudio]" in line or "[ffmpeg]" in line or "Converting" in line:
-                            job.status = "processing"
-                            job.progress = max(job.progress, 86.0)
-                            job.message = "Converting & packaging audio…"
-
-                    rc = proc.wait()
-                    if job._cancelled:
-                        job.status = "cancelled"
-                        job.message = "Cancelled"
-                        return
-                    if rc == 0:
-                        succeeded = True
-                        break
-
-                    last_err = next((l for l in reversed(last_lines) if "ERROR" in l), last_lines[-1] if last_lines else "yt-dlp failed")
-                    low_err = last_err.lower()
-                    retryable = any(tok in low_err for tok in ("403", "forbidden", "requested format", "fragment", "timed out", "reset by peer", "eof"))
-                    if not retryable:
-                        break
 
                 if not succeeded:
-                    raise RuntimeError(last_err)
+                    raise RuntimeError(friendly_yt_dlp_error(last_err, cookies_configured=bool(cookie_args)))
 
                 # Locate downloaded audio file
                 files = [p for p in tmp_dir.iterdir() if p.is_file() and not p.name.endswith((".part", ".ytdl", ".webp", ".jpg", ".png"))]
@@ -1854,7 +2312,7 @@ class DownloadManager:
                                 if ai_meta.get("fallback_artwork_url"):
                                     job.fallback_artwork_url = str(ai_meta["fallback_artwork_url"]).strip()
                     except Exception as ai_exc:
-                        print(f"[LocalVault] Post-download AI tag skipped: {ai_exc}", flush=True)
+                        safe_log(f"[LocalVault] Post-download AI tag skipped: {ai_exc}")
 
                 # Move into destination folder with clean filename
                 dest_dir = self._resolve_output_dir(job)
@@ -1881,7 +2339,7 @@ class DownloadManager:
                         "year": job.year,
                         "genre": job.genre,
                         "track_number": job.track_number,
-                        "comment": f"Source: {job.url}",
+                        "comment": f"Source: {target_url}",
                     }
                     try:
                         write_track_metadata(
